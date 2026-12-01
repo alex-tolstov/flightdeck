@@ -3,6 +3,7 @@ import { normalizeRun } from "../format";
 import type {
   Alert,
   Balance,
+  DirectiveItem,
   EventItem,
   OverviewResponse,
   Period,
@@ -11,6 +12,15 @@ import type {
   UsageSummary,
 } from "../types";
 
+const TOKEN_STORAGE_KEY = "flightdeck_ingest_token";
+
+export class AuthRequiredError extends Error {
+  constructor() {
+    super("Ingest token required for write actions");
+    this.name = "AuthRequiredError";
+  }
+}
+
 export interface FlightdeckState {
   overview: OverviewResponse | null;
   runs: RunView[];
@@ -18,13 +28,24 @@ export interface FlightdeckState {
   usage: UsageSummary | null;
   chartUsage: UsageSummary | null;
   balances: Balance[];
+  directivesByRun: Record<string, DirectiveItem[]>;
   period: Period;
   setPeriod: (p: Period) => void;
   streamStatus: StreamStatus;
   lastSync: Date | null;
   loading: boolean;
   error: string | null;
+  authPromptOpen: boolean;
+  hasToken: boolean;
+  saveToken: (token: string) => void;
+  clearToken: () => void;
+  closeAuthPrompt: () => void;
+  openAuthPrompt: () => void;
   refreshAll: () => Promise<void>;
+  loadDirectives: (runId: string) => Promise<void>;
+  requestStatus: (runId: string) => Promise<boolean>;
+  replyToRun: (runId: string, text: string, dialogId?: string | null) => Promise<boolean>;
+  sendNote: (runId: string, text: string) => Promise<boolean>;
 }
 
 async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
@@ -35,6 +56,14 @@ async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   return (await res.json()) as T;
 }
 
+function readStoredToken(): string {
+  try {
+    return window.localStorage.getItem(TOKEN_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
 export function useFlightdeck(): FlightdeckState {
   const [period, setPeriod] = useState<Period>("today");
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
@@ -43,16 +72,131 @@ export function useFlightdeck(): FlightdeckState {
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [chartUsage, setChartUsage] = useState<UsageSummary | null>(null);
   const [balances, setBalances] = useState<Balance[]>([]);
+  const [directivesByRun, setDirectivesByRun] = useState<Record<string, DirectiveItem[]>>({});
   const [streamStatus, setStreamStatus] = useState<StreamStatus>("connecting");
   const [lastSync, setLastSync] = useState<Date | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [token, setToken] = useState<string>(() => readStoredToken());
+  const [authPromptOpen, setAuthPromptOpen] = useState(false);
 
   const periodRef = useRef<Period>(period);
   periodRef.current = period;
+  const tokenRef = useRef<string>(token);
+  tokenRef.current = token;
   const connectedOnceRef = useRef(false);
   const usageTimerRef = useRef<number | null>(null);
   const overviewTimerRef = useRef<number | null>(null);
+
+  const saveToken = useCallback((next: string) => {
+    const trimmed = next.trim();
+    setToken(trimmed);
+    try {
+      if (trimmed) window.localStorage.setItem(TOKEN_STORAGE_KEY, trimmed);
+      else window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setAuthPromptOpen(false);
+  }, []);
+
+  const clearToken = useCallback(() => {
+    saveToken("");
+  }, [saveToken]);
+
+  const postWrite = useCallback(async <T,>(url: string, body: unknown): Promise<T> => {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (tokenRef.current) {
+      headers.Authorization = `Bearer ${tokenRef.current}`;
+    }
+    const res = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+    if (res.status === 401) {
+      setAuthPromptOpen(true);
+      throw new AuthRequiredError();
+    }
+    if (!res.ok) {
+      throw new Error(`${res.status} ${res.statusText}`);
+    }
+    return (await res.json()) as T;
+  }, []);
+
+  const upsertDirective = useCallback((d: DirectiveItem) => {
+    setDirectivesByRun((prev) => {
+      const existing = prev[d.run_id] ?? [];
+      const idx = existing.findIndex((item) => item.id === d.id);
+      const next = idx === -1 ? [d, ...existing] : existing.map((x, i) => (i === idx ? d : x));
+      return { ...prev, [d.run_id]: next.slice(0, 20) };
+    });
+  }, []);
+
+  const loadDirectives = useCallback(async (runId: string) => {
+    try {
+      const list = await fetchJson<DirectiveItem[]>(
+        `/api/runs/${encodeURIComponent(runId)}/directives`,
+      );
+      setDirectivesByRun((prev) => ({ ...prev, [runId]: list }));
+    } catch {
+      // keep existing
+    }
+  }, []);
+
+  const requestStatus = useCallback(
+    async (runId: string): Promise<boolean> => {
+      try {
+        const d = await postWrite<DirectiveItem>(
+          `/api/runs/${encodeURIComponent(runId)}/directives`,
+          { kind: "request_status" },
+        );
+        upsertDirective(d);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [postWrite, upsertDirective],
+  );
+
+  const sendNote = useCallback(
+    async (runId: string, text: string): Promise<boolean> => {
+      const trimmed = text.trim();
+      if (!trimmed) return false;
+      try {
+        const d = await postWrite<DirectiveItem>(
+          `/api/runs/${encodeURIComponent(runId)}/directives`,
+          { kind: "note", text: trimmed },
+        );
+        upsertDirective(d);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [postWrite, upsertDirective],
+  );
+
+  const replyToRun = useCallback(
+    async (runId: string, text: string, dialogId?: string | null): Promise<boolean> => {
+      const trimmed = text.trim();
+      if (!trimmed) return false;
+      try {
+        const updated = normalizeRun(
+          await postWrite<RunView>(`/api/runs/${encodeURIComponent(runId)}/reply`, {
+            text: trimmed,
+            dialog_id: dialogId ?? null,
+          }),
+        );
+        setRuns((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [postWrite],
+  );
 
   const fetchUsage = useCallback(async (p: Period) => {
     try {
@@ -139,7 +283,6 @@ export function useFlightdeck(): FlightdeckState {
       setStreamStatus("live");
       setLastSync(new Date());
       if (connectedOnceRef.current) {
-        // Refetch full REST state after a reconnect (ADR 006)
         void refreshAll();
       }
       connectedOnceRef.current = true;
@@ -165,6 +308,16 @@ export function useFlightdeck(): FlightdeckState {
         scheduleOverview();
       } catch {
         // ignore malformed frame
+      }
+    });
+
+    es.addEventListener("directive.updated", (e: MessageEvent<string>) => {
+      try {
+        const d = JSON.parse(e.data) as DirectiveItem;
+        upsertDirective(d);
+        setLastSync(new Date());
+      } catch {
+        // ignore
       }
     });
 
@@ -225,7 +378,7 @@ export function useFlightdeck(): FlightdeckState {
       if (overviewTimerRef.current !== null) window.clearTimeout(overviewTimerRef.current);
       if (usageTimerRef.current !== null) window.clearTimeout(usageTimerRef.current);
     };
-  }, [fetchOverview, fetchUsage, refreshAll]);
+  }, [fetchOverview, fetchUsage, refreshAll, upsertDirective]);
 
   return {
     overview,
@@ -234,12 +387,23 @@ export function useFlightdeck(): FlightdeckState {
     usage,
     chartUsage,
     balances,
+    directivesByRun,
     period,
     setPeriod,
     streamStatus,
     lastSync,
     loading,
     error,
+    authPromptOpen,
+    hasToken: Boolean(token),
+    saveToken,
+    clearToken,
+    closeAuthPrompt: () => setAuthPromptOpen(false),
+    openAuthPrompt: () => setAuthPromptOpen(true),
     refreshAll,
+    loadDirectives,
+    requestStatus,
+    replyToRun,
+    sendNote,
   };
 }

@@ -4,6 +4,78 @@ export type Location = "local" | "cloud";
 export type EventLevel = "info" | "success" | "warning" | "error";
 export type AlertLevel = "caution" | "warning";
 export type Period = "today" | "7d" | "30d";
+export type PanelTone = "neutral" | "ok" | "caution" | "warning";
+export type DirectiveKind = "request_status" | "reply" | "note";
+export type DirectiveStatus = "pending" | "delivered" | "answered" | "expired";
+export type GroupMode = "urgency" | "project" | "harness";
+
+export interface PanelMetric {
+  label: string;
+  value: string;
+  tone: PanelTone;
+  hint: string | null;
+}
+
+export interface ChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+  detail: string | null;
+}
+
+export interface ChartPoint {
+  label: string;
+  value: number;
+  tone: PanelTone;
+}
+
+export interface PanelChart {
+  id: string;
+  title: string;
+  kind: "bar" | "sparkline" | "progress";
+  unit: string | null;
+  points: ChartPoint[];
+}
+
+export interface ArtifactRef {
+  id: string;
+  label: string;
+  kind: "url" | "file";
+  target: string;
+  media_type: string | null;
+}
+
+export interface DialogPrompt {
+  id: string;
+  prompt: string;
+  kind: "confirm" | "choice" | "text";
+  options: string[];
+  placeholder: string | null;
+  created_at: string;
+  answer: string | null;
+  answered_at: string | null;
+}
+
+export interface RunPanel {
+  summary: string | null;
+  metrics: PanelMetric[];
+  checklist: ChecklistItem[];
+  charts: PanelChart[];
+  artifacts: ArtifactRef[];
+  dialog: DialogPrompt | null;
+}
+
+export interface DirectiveItem {
+  id: string;
+  run_id: string;
+  kind: DirectiveKind;
+  text: string;
+  dialog_id: string | null;
+  status: DirectiveStatus;
+  created_at: string;
+  delivered_at: string | null;
+  expires_at: string | null;
+}
 
 export interface Phase {
   id: string;
@@ -46,12 +118,16 @@ export interface RunView {
   cost_usd: number | null;
   log_tail: string[];
   url: string | null;
+  panel: RunPanel | null;
   extra: Record<string, unknown>;
-  // Derived fields (present from REST /api/runs, computed client-side on SSE run.updated)
+  // Derived fields (present from REST /api/runs and SSE run.updated)
   tokens: number;
   phases_done: number;
   current_phase_name: string | null;
   eta_estimated: string | null;
+  subtasks_done: number;
+  subtasks_total: number;
+  has_open_dialog: boolean;
 }
 
 export interface EventItem {

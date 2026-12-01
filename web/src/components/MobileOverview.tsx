@@ -129,11 +129,7 @@ export function MobileOverview({
                     type="button"
                     className="btn btn-amber"
                     style={{ flex: 1 }}
-                    disabled={!run.url}
-                    onClick={() => {
-                      if (run.url) window.open(run.url, "_blank", "noopener,noreferrer");
-                    }}
-                    title={run.url ? "Open session" : "Interactive reply coming soon"}
+                    onClick={() => onInspectRun(run.id)}
                   >
                     Reply
                   </button>

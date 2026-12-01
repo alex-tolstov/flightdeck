@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from flightdeck.models import (
     Location,
+    PanelPatch,
     Phase,
     PhaseState,
     Run,
@@ -35,6 +36,7 @@ from flightdeck.models import (
 
 class ProgressReport(BaseModel):
     run_id: str | None = Field(None, description="Exact run id, if the agent knows it")
+    session_id: str | None = Field(None, description="Native harness session/conversation id")
     cwd: str | None = Field(None, description="Working directory, used to find the run")
     harness: str | None = None
     title: str | None = None
@@ -46,6 +48,7 @@ class ProgressReport(BaseModel):
     failed_phase: str | None = None
     eta_minutes: float | None = Field(None, ge=0)
     eta: datetime | None = None
+    panel: PanelPatch | None = Field(None, description="Structured per-agent panel patch")
 
 
 def _slug(name: str) -> str:
@@ -104,6 +107,17 @@ def build_patch(report: ProgressReport, run: Run | None, *, source: str) -> RunP
     for name in ("harness", "title", "message", "state"):
         if (value := getattr(report, name)) is not None:
             fields[name] = value
+    if report.panel is not None:
+        fields["panel"] = report.panel
+        if (
+            report.state is None
+            and "dialog" in report.panel.model_fields_set
+            and report.panel.dialog is not None
+            and report.panel.dialog.answered_at is None
+        ):
+            fields["state"] = RunState.waiting
+            if "message" not in fields:
+                fields["message"] = report.panel.dialog.prompt
     if report.failed_phase and report.state is None:
         fields["state"] = RunState.failed
     return RunPatch(**fields)

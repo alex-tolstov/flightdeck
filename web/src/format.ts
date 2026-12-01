@@ -1,4 +1,18 @@
-import type { ModelUse, Phase, PhaseState, RunState, RunView } from "./types";
+import type { ModelUse, PanelTone, Phase, PhaseState, RunState, RunView } from "./types";
+
+export const TONE_COLORS: Record<PanelTone, string> = {
+  neutral: "#E6EAF0",
+  ok: "#7EE2B0",
+  caution: "#FFC861",
+  warning: "#FF9A9A",
+};
+
+export const TONE_FILLS: Record<PanelTone, string> = {
+  neutral: "#4CC9F0",
+  ok: "#3DD68C",
+  caution: "#F5A524",
+  warning: "#F26D6D",
+};
 
 export const STATE_META: Record<
   RunState,
@@ -186,6 +200,19 @@ export function normalizeRun(raw: Partial<RunView> & { id: string }): RunView {
     }
   }
 
+  const panel = raw.panel ?? null;
+  const checklist = panel?.checklist ?? [];
+  const subtasksDone =
+    typeof raw.subtasks_done === "number"
+      ? raw.subtasks_done
+      : checklist.filter((c) => c.done).length;
+  const subtasksTotal =
+    typeof raw.subtasks_total === "number" ? raw.subtasks_total : checklist.length;
+  const hasOpenDialog =
+    typeof raw.has_open_dialog === "boolean"
+      ? raw.has_open_dialog
+      : Boolean(panel?.dialog && !panel.dialog.answered_at);
+
   return {
     id: raw.id,
     source: raw.source ?? "unknown",
@@ -209,11 +236,15 @@ export function normalizeRun(raw: Partial<RunView> & { id: string }): RunView {
     cost_usd: raw.cost_usd ?? null,
     log_tail: raw.log_tail ?? [],
     url: raw.url ?? null,
+    panel,
     extra: raw.extra ?? {},
     tokens,
     phases_done: phasesDone,
     current_phase_name: currentPhaseName,
     eta_estimated: etaEstimated,
+    subtasks_done: subtasksDone,
+    subtasks_total: subtasksTotal,
+    has_open_dialog: hasOpenDialog,
   };
 }
 
@@ -251,15 +282,19 @@ export function formatDurationMs(ms: number): string {
   return `${hrs}h${String(mins).padStart(2, "0")}m`;
 }
 
-export function formatPhaseDuration(phase: Phase, nowMs: number): string {
-  if (!phase.started_at) return "";
+export function phaseDurationMs(phase: Phase, nowMs: number): number {
+  if (!phase.started_at) return 0;
   const start = Date.parse(phase.started_at);
   const end = phase.finished_at
     ? Date.parse(phase.finished_at)
     : phase.state === "active" || phase.state === "waiting"
       ? nowMs
       : start;
-  const diff = Math.max(0, end - start);
+  return Math.max(0, end - start);
+}
+
+export function formatPhaseDuration(phase: Phase, nowMs: number): string {
+  const diff = phaseDurationMs(phase, nowMs);
   if (diff === 0 && !phase.finished_at && phase.state !== "active") return "";
   return formatDurationMs(diff);
 }

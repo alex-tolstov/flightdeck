@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { AgentCard } from "./components/AgentCard";
+import { AgentPanelDrawer } from "./components/AgentPanelDrawer";
 import { Annunciators } from "./components/Annunciators";
 import { CommandPalette } from "./components/CommandPalette";
 import { EventFeed } from "./components/EventFeed";
@@ -8,11 +9,16 @@ import { MobileOverview } from "./components/MobileOverview";
 import { UsagePanel } from "./components/UsagePanel";
 import { STATE_META, providerColor, providerLabel, sortRuns } from "./format";
 import { useFlightdeck } from "./hooks/useFlightdeck";
-import type { RunState } from "./types";
+import type { GroupMode, RunState, RunView } from "./types";
 
 type MobileTab = "overview" | "agents" | "usage" | "feed";
 
 const LEGEND_STATES: RunState[] = ["waiting", "working", "review", "failed"];
+const GROUP_MODES: Array<{ id: GroupMode; label: string }> = [
+  { id: "urgency", label: "Urgency" },
+  { id: "project", label: "Project" },
+  { id: "harness", label: "Harness" },
+];
 
 export function App() {
   const {
@@ -22,19 +28,31 @@ export function App() {
     usage,
     chartUsage,
     balances,
+    directivesByRun,
     period,
     setPeriod,
     streamStatus,
     lastSync,
     loading,
     error,
+    authPromptOpen,
+    hasToken,
+    saveToken,
+    clearToken,
+    closeAuthPrompt,
     refreshAll,
+    loadDirectives,
+    requestStatus,
+    replyToRun,
+    sendNote,
   } = useFlightdeck();
 
   const [now, setNow] = useState(() => new Date());
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [stateFilter, setStateFilter] = useState<RunState | null>(null);
+  const [groupMode, setGroupMode] = useState<GroupMode>("urgency");
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [tokenInput, setTokenInput] = useState("");
   const [mobileTab, setMobileTab] = useState<MobileTab>("overview");
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia("(max-width: 680px)").matches : false,
@@ -67,10 +85,39 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Load recent directives when opening an agent panel
+  useEffect(() => {
+    if (selectedId) {
+      void loadDirectives(selectedId);
+    }
+  }, [selectedId, loadDirectives]);
+
   const sortedRuns = useMemo(() => sortRuns(runs), [runs]);
   const visibleRuns = useMemo(
     () => (stateFilter ? sortedRuns.filter((r) => r.state === stateFilter) : sortedRuns),
     [sortedRuns, stateFilter],
+  );
+
+  const groupedRuns = useMemo<Array<{ key: string; label: string | null; items: RunView[] }>>(() => {
+    if (groupMode === "urgency") {
+      return [{ key: "all", label: null, items: visibleRuns }];
+    }
+    const groups = new Map<string, RunView[]>();
+    for (const run of visibleRuns) {
+      const k =
+        groupMode === "project"
+          ? run.project || run.cwd || "Other"
+          : run.harness || run.source || "Other";
+      const list = groups.get(k);
+      if (list) list.push(run);
+      else groups.set(k, [run]);
+    }
+    return Array.from(groups.entries()).map(([k, items]) => ({ key: k, label: k, items }));
+  }, [visibleRuns, groupMode]);
+
+  const selectedRun = useMemo(
+    () => (selectedId ? runs.find((r) => r.id === selectedId) ?? null : null),
+    [runs, selectedId],
   );
 
   const stateCounts = useMemo(() => {
@@ -102,8 +149,7 @@ export function App() {
 
   const handleInspectRun = (runId: string) => {
     setStateFilter(null);
-    setExpandedId(runId);
-    if (isMobile) setMobileTab("agents");
+    setSelectedId(runId);
   };
 
   const handleJumpFilter = (st: RunState | null) => {
@@ -114,13 +160,22 @@ export function App() {
   const agentsSection = (
     <section className="panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div className="panel-head">
-        <div className="panel-head-left">
+        <div className="panel-head-left" style={{ flexWrap: "wrap" }}>
           <h2 className="label">Agents</h2>
-          <span className="hint">
-            {stateFilter
-              ? `filtered: ${STATE_META[stateFilter].label}`
-              : "click a card to expand"}
-          </span>
+          <div className="group-tabs" role="tablist" aria-label="Group agents">
+            {GROUP_MODES.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                role="tab"
+                aria-selected={groupMode === g.id}
+                className={`group-tab mono ${groupMode === g.id ? "group-tab-active" : ""}`}
+                onClick={() => setGroupMode(g.id)}
+              >
+                {g.label}
+              </button>
+            ))}
+          </div>
           {stateFilter ? (
             <button
               type="button"
@@ -128,7 +183,7 @@ export function App() {
               style={{ minHeight: 24, padding: "2px 8px", fontSize: 11 }}
               onClick={() => setStateFilter(null)}
             >
-              Clear filter
+              Clear: {STATE_META[stateFilter].shortLabel}
             </button>
           ) : null}
         </div>
@@ -165,18 +220,30 @@ export function App() {
         <div className="empty-state">
           {stateFilter
             ? `No sessions in "${STATE_META[stateFilter].label}" state.`
-            : "No active agent sessions. Enable a connector (or demo mode) in config.yaml."}
+            : "No active agent sessions yet. Start Claude Code or Antigravity with hooks enabled."}
         </div>
       ) : (
-        <div className="agents-grid">
-          {visibleRuns.map((run) => (
-            <AgentCard
-              key={run.id}
-              run={run}
-              open={expandedId === run.id}
-              nowMs={nowMs}
-              onToggle={() => setExpandedId((cur) => (cur === run.id ? null : run.id))}
-            />
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          {groupedRuns.map((grp) => (
+            <div key={grp.key} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {grp.label ? (
+                <div className="group-heading mono">
+                  <span>{grp.label}</span>
+                  <span style={{ color: "var(--faint)" }}>{grp.items.length}</span>
+                </div>
+              ) : null}
+              <div className="agents-grid">
+                {grp.items.map((run) => (
+                  <AgentCard
+                    key={run.id}
+                    run={run}
+                    selected={selectedId === run.id}
+                    nowMs={nowMs}
+                    onSelect={() => setSelectedId((cur) => (cur === run.id ? null : run.id))}
+                  />
+                ))}
+              </div>
+            </div>
           ))}
         </div>
       )}
@@ -299,6 +366,68 @@ export function App() {
           Feed
         </button>
       </nav>
+
+      {selectedRun ? (
+        <AgentPanelDrawer
+          run={selectedRun}
+          nowMs={nowMs}
+          directives={directivesByRun[selectedRun.id] ?? []}
+          onClose={() => setSelectedId(null)}
+          onRequestStatus={requestStatus}
+          onReply={replyToRun}
+          onSendNote={sendNote}
+        />
+      ) : null}
+
+      {authPromptOpen ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Enter ingest token"
+          onClick={closeAuthPrompt}
+        >
+          <div className="modal" style={{ padding: 18 }} onClick={(e) => e.stopPropagation()}>
+            <div className="label" style={{ marginBottom: 8 }}>
+              Write token required
+            </div>
+            <p style={{ margin: "0 0 12px", fontSize: 13, color: "var(--muted)" }}>
+              This hub requires an <code>ingest_token</code> for interactive actions (Ask status,
+              Reply, Notes). Enter it once to save in this browser&apos;s <code>localStorage</code>.
+            </p>
+            <form
+              className="inline-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveToken(tokenInput);
+                setTokenInput("");
+              }}
+            >
+              <input
+                type="password"
+                className="text-input"
+                placeholder="Paste FLIGHTDECK_INGEST_TOKEN…"
+                value={tokenInput}
+                onChange={(e) => setTokenInput(e.target.value)}
+                autoFocus
+              />
+              <button type="submit" className="btn btn-amber" disabled={!tokenInput.trim()}>
+                Save
+              </button>
+            </form>
+            {hasToken ? (
+              <button
+                type="button"
+                className="btn"
+                style={{ marginTop: 10 }}
+                onClick={clearToken}
+              >
+                Clear saved token
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       <CommandPalette
         open={paletteOpen}

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -80,10 +80,112 @@ class ModelUse(BaseModel):
         )
 
 
+class PanelTone(StrEnum):
+    neutral = "neutral"
+    ok = "ok"
+    caution = "caution"
+    warning = "warning"
+
+
+class PanelMetric(BaseModel):
+    label: str
+    value: str
+    tone: PanelTone = PanelTone.neutral
+    hint: str | None = None
+
+
+class ChecklistItem(BaseModel):
+    id: str
+    text: str
+    done: bool = False
+    detail: str | None = None
+
+
+class ChartPoint(BaseModel):
+    label: str
+    value: float
+    tone: PanelTone = PanelTone.neutral
+
+
+class PanelChart(BaseModel):
+    id: str
+    title: str
+    kind: Literal["bar", "sparkline", "progress"] = "bar"
+    unit: str | None = None
+    points: list[ChartPoint] = Field(default_factory=list)
+
+
+class ArtifactRef(BaseModel):
+    id: str
+    label: str
+    kind: Literal["url", "file"] = "file"
+    target: str
+    media_type: str | None = None
+
+
+class DialogPrompt(BaseModel):
+    id: str
+    prompt: str
+    kind: Literal["confirm", "choice", "text"] = "choice"
+    options: list[str] = Field(default_factory=list)
+    placeholder: str | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+    answer: str | None = None
+    answered_at: datetime | None = None
+
+
+class RunPanel(BaseModel):
+    summary: str | None = None
+    metrics: list[PanelMetric] = Field(default_factory=list)
+    checklist: list[ChecklistItem] = Field(default_factory=list)
+    charts: list[PanelChart] = Field(default_factory=list)
+    artifacts: list[ArtifactRef] = Field(default_factory=list)
+    dialog: DialogPrompt | None = None
+
+
+class PanelPatch(BaseModel):
+    """Partial update to a run's panel. Omitted fields are left untouched."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    summary: str | None = None
+    metrics: list[PanelMetric] | None = None
+    checklist: list[ChecklistItem] | None = None
+    charts: list[PanelChart] | None = None
+    artifacts: list[ArtifactRef] | None = None
+    artifact_ops: list[ArtifactRef] | None = None
+    dialog: DialogPrompt | None = None
+
+
+class DirectiveKind(StrEnum):
+    request_status = "request_status"
+    reply = "reply"
+    note = "note"
+
+
+class DirectiveStatus(StrEnum):
+    pending = "pending"
+    delivered = "delivered"
+    answered = "answered"
+    expired = "expired"
+
+
+class Directive(BaseModel):
+    id: str
+    run_id: str
+    kind: DirectiveKind
+    text: str
+    dialog_id: str | None = None
+    status: DirectiveStatus = DirectiveStatus.pending
+    created_at: datetime = Field(default_factory=utcnow)
+    delivered_at: datetime | None = None
+    expires_at: datetime | None = None
+
+
 class Run(BaseModel):
     id: str  # globally unique: "<source>:<native id>"
     source: str  # connector instance name, e.g. "claude_code"
-    harness: str | None = None  # "Claude Code", "OpenCode", "Codex", ...
+    harness: str | None = None  # "Claude Code", "Antigravity", "OpenCode", "Codex", ...
     harness_version: str | None = None
     title: str | None = None
     project: str | None = None
@@ -103,6 +205,7 @@ class Run(BaseModel):
     cost_usd: float | None = None
     log_tail: list[str] = Field(default_factory=list)
     url: str | None = None  # deep link to open the session
+    panel: RunPanel | None = None
     extra: dict[str, Any] = Field(default_factory=dict)
 
     @property
@@ -149,6 +252,7 @@ class RunPatch(BaseModel):
     cost_usd: float | None = None
     log_tail: list[str] | None = None
     url: str | None = None
+    panel: PanelPatch | None = None
     extra: dict[str, Any] | None = None
 
 

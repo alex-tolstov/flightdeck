@@ -23,6 +23,10 @@ connectors:
     # projects_dir: ~/.claude/projects
     # emit_usage: true     # token usage per model from local transcripts
 
+  # Local Antigravity (CLI / 2.0 / IDE) sessions via hooks (`flightdeck hooks antigravity`).
+  - type: antigravity
+    enabled: true
+
   # Anthropic organisation usage and cost (platform.claude.com). Needs an Admin key.
   - type: anthropic
     enabled: false

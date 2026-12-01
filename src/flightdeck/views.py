@@ -28,6 +28,25 @@ class RunView(Run):
 
     @computed_field
     @property
+    def subtasks_done(self) -> int:
+        if not self.panel:
+            return 0
+        return sum(1 for item in self.panel.checklist if item.done)
+
+    @computed_field
+    @property
+    def subtasks_total(self) -> int:
+        if not self.panel:
+            return 0
+        return len(self.panel.checklist)
+
+    @computed_field
+    @property
+    def has_open_dialog(self) -> bool:
+        return bool(self.panel and self.panel.dialog and self.panel.dialog.answered_at is None)
+
+    @computed_field
+    @property
     def eta_estimated(self) -> datetime | None:
         """The agent's own ETA, else an estimate from how long finished phases took."""
         if self.eta:

@@ -17,19 +17,24 @@
 - [x] Frontend v1 per `docs/design.md`: React 19 + TypeScript + Vite 6, PWA
       manifest, SSE live updates, agent cards, provider panel, event feed,
       command palette, mobile layout
-- [x] Tests (24), ruff, full-stack CI workflow (Python + Web), multi-stage
+- [x] Tests (34), ruff, full-stack CI workflow (Python + Web), multi-stage
       Dockerfile, docker-compose, ADR 018 spec
-
-### Next (Daily-Driver Real Agents — Iteration 2)
-
-- [ ] Implement ADR 018: typed `RunPanel` / `PanelPatch`, slide-over Per-Agent
-      Panel drawer with graphs, subtasks, interactive dialog reply & new-tab
-      artifact serving (`/api/runs/{id}/artifacts/{aid}`)
-- [ ] Bidirectional agent communication: `directives` queue, hook context
+- [x] ADR 018 Per-Agent Panels: typed `RunPanel` / `PanelPatch`, slide-over
+      `AgentPanelDrawer` with SVG graphs, subtasks, interactive dialog reply &
+      new-tab artifact serving (`/api/runs/{id}/artifacts/{aid}`)
+- [x] Bidirectional agent communication: `directives` queue, hook context
       injection (Antigravity + Claude Code), upgraded MCP (`report_progress` +
-      `ask_human`), unified `flightdeck hook <harness>` CLI bridge & rule
-      installer
-- [ ] Real harnesses: **Antigravity (`agy`)**, **Codex CLI**, **Gemini CLI**
+      `ask_human`), unified fail-open `flightdeck hook <harness>` CLI bridge &
+      `flightdeck setup-agents` rule generator
+- [x] **Antigravity (`agy`)** connector (hooks + `update_steps` phases +
+      auto-artifact registration + optional `ConversationService` polling)
+- [x] Convenience local scripts (`scripts/run_backend.sh`,
+      `scripts/run_frontend.sh`, `scripts/serve-tailscale.sh`) and `.env`
+      auto-loading
+
+### Next (Iteration 3 — More Real Harnesses & Live Polish)
+
+- [ ] Real harnesses: **Codex CLI**, **Gemini CLI**
 - [ ] **Google Gemini** provider usage/cost (hybrid local transcripts + pricing
       / optional Cloud Monitoring)
 - [ ] Generate TypeScript types from `/openapi.json` & add frontend tests

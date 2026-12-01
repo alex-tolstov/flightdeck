@@ -102,6 +102,21 @@ class BalanceRow(Base):
     currency: Mapped[str] = mapped_column(String(8))
 
 
+class DirectiveRow(Base):
+    __tablename__ = "directives"
+    __table_args__ = (Index("ix_directives_run_status", "run_id", "status"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(255), index=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    dialog_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    text: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    delivered_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+
 def make_engine(url: str) -> AsyncEngine:
     return create_async_engine(url, future=True)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -17,15 +18,20 @@ from flightdeck.merge import apply_patch
 from flightdeck.models import (
     ACTIVE_STATES,
     Alert,
+    Directive,
+    DirectiveKind,
     Event,
     EventLevel,
     IngestBatch,
+    PanelPatch,
     Run,
+    RunPatch,
     RunState,
     Usage,
     utcnow,
 )
 from flightdeck.store import Store
+from flightdeck.views import RunView
 
 Period = Literal["today", "7d", "30d"]
 
@@ -95,6 +101,7 @@ class Hub:
         self.connectors: dict[str, ConnectorStatus] = {}
         self._lock = asyncio.Lock()
         self._last_alert_ids: tuple[str, ...] = ()
+        self._dialog_waiters: dict[tuple[str, str], asyncio.Event] = {}
 
     # -- ingest -------------------------------------------------------------
 
@@ -116,7 +123,7 @@ class Hub:
                         events.append(self._state_event(after, is_new=before is None))
                 await self.store.save_runs(merged.values())
                 for run in merged.values():
-                    self.bus.publish("run.updated", run.model_dump(mode="json"))
+                    self.bus.publish("run.updated", RunView.of(run).model_dump(mode="json"))
                 result.runs = len(merged)
 
             if events:
@@ -195,19 +202,174 @@ class Hub:
             self._last_alert_ids = ids
             self.bus.publish("alerts.updated", [a.model_dump(mode="json") for a in alerts])
 
-    async def find_run_for_report(self, *, run_id: str | None, cwd: str | None) -> Run | None:
+    async def find_run_for_report(
+        self,
+        *,
+        run_id: str | None,
+        cwd: str | None,
+        harness: str | None = None,
+        session_id: str | None = None,
+    ) -> Run | None:
         """Resolve which run an agent progress report belongs to.
 
-        An explicit id wins. Otherwise the most recently updated active run in
-        the same working directory is used, which is what an MCP server started
-        by the agent in its project directory can tell us.
+        Priority:
+        1. Explicit ``run_id``.
+        2. Native ``session_id`` matching ``<source>:<session_id>``.
+        3. Most recently updated active run matching ``(cwd, harness)``.
+        4. Most recently updated active run matching ``cwd`` (only if harness unset).
         """
         if run_id:
             return await self.store.get_run(run_id)
+        if not cwd and not session_id:
+            return None
+        active = await self.store.list_runs(states=ACTIVE_STATES, limit=500)
+        if session_id:
+            suffix = f":{session_id}"
+            matches = [r for r in active if r.id.endswith(suffix)]
+            if harness:
+                for run in matches:
+                    if (run.harness or "").lower() == harness.lower():
+                        return run
+            if matches:
+                return matches[0]
         if cwd:
-            for run in await self.store.list_runs(states=ACTIVE_STATES, limit=500):
-                if run.cwd and run.cwd.rstrip("/") == cwd.rstrip("/"):
+            norm = cwd.rstrip("/")
+            if harness:
+                for run in active:
+                    if (
+                        run.cwd
+                        and run.cwd.rstrip("/") == norm
+                        and (run.harness or "").lower() == harness.lower()
+                    ):
+                        return run
+                return None
+            for run in active:
+                if run.cwd and run.cwd.rstrip("/") == norm:
                     return run
+        return None
+
+    # -- directives & interactive dialogs (ADR 018) -------------------------
+
+    async def enqueue_directive(
+        self,
+        run_id: str,
+        kind: DirectiveKind,
+        text: str = "",
+        *,
+        dialog_id: str | None = None,
+        ttl_seconds: int | None = None,
+    ) -> Directive:
+        now = utcnow()
+        ttl = ttl_seconds if ttl_seconds is not None else (
+            300 if kind == DirectiveKind.request_status else 1800
+        )
+        default_text = (
+            "Please report current progress" if kind == DirectiveKind.request_status else ""
+        )
+        directive = Directive(
+            id=uuid.uuid4().hex[:12],
+            run_id=run_id,
+            kind=kind,
+            dialog_id=dialog_id,
+            text=text or default_text,
+            created_at=now,
+            expires_at=now + timedelta(seconds=ttl) if ttl > 0 else None,
+        )
+        saved = await self.store.enqueue_directive(directive)
+        self.bus.publish("directive.updated", saved.model_dump(mode="json"))
+        return saved
+
+    async def claim_directives(self, run_id: str) -> list[Directive]:
+        claimed = await self.store.claim_directives(run_id)
+        for d in claimed:
+            self.bus.publish("directive.updated", d.model_dump(mode="json"))
+        return claimed
+
+    async def list_directives(self, run_id: str, *, limit: int = 20) -> list[Directive]:
+        return await self.store.list_directives(run_id, limit=limit)
+
+    async def reply_to_run(
+        self,
+        run_id: str,
+        text: str,
+        *,
+        dialog_id: str | None = None,
+    ) -> Run:
+        run = await self.store.get_run(run_id)
+        if run is None:
+            raise KeyError(run_id)
+        now = utcnow()
+        resolved_dialog_id = dialog_id
+        panel_patch: PanelPatch | None = None
+        if run.panel and run.panel.dialog:
+            cur_dialog = run.panel.dialog
+            if resolved_dialog_id is None or cur_dialog.id == resolved_dialog_id:
+                resolved_dialog_id = cur_dialog.id
+                answered = cur_dialog.model_copy(update={"answer": text, "answered_at": now})
+                panel_patch = PanelPatch(dialog=answered)
+
+        patch_fields: dict[str, Any] = {
+            "id": run_id,
+            "updated_at": now,
+            "message": f"User replied: {text[:120]}",
+        }
+        if run.state == RunState.waiting:
+            patch_fields["state"] = RunState.working
+        if panel_patch is not None:
+            patch_fields["panel"] = panel_patch
+
+        name = run.title or run.project or run.id
+        event = Event(
+            source="ui",
+            kind="run.reply",
+            level=EventLevel.info,
+            text=f"Replied to {name}: {text[:80]}",
+            run_id=run_id,
+            ts=now,
+        )
+        await self.ingest(IngestBatch(runs=[RunPatch(**patch_fields)], events=[event]), origin="ui")
+        await self.enqueue_directive(
+            run_id, DirectiveKind.reply, text, dialog_id=resolved_dialog_id
+        )
+        if resolved_dialog_id:
+            waiter = self._dialog_waiters.get((run_id, resolved_dialog_id))
+            if waiter:
+                waiter.set()
+        updated = await self.store.get_run(run_id)
+        assert updated is not None
+        return updated
+
+    async def wait_for_dialog_reply(
+        self,
+        run_id: str,
+        dialog_id: str,
+        *,
+        wait_seconds: float = 180.0,
+    ) -> str | None:
+        run = await self.store.get_run(run_id)
+        if (
+            run
+            and run.panel
+            and run.panel.dialog
+            and run.panel.dialog.id == dialog_id
+            and run.panel.dialog.answer is not None
+        ):
+            return run.panel.dialog.answer
+
+        key = (run_id, dialog_id)
+        event = self._dialog_waiters.setdefault(key, asyncio.Event())
+        try:
+            async with asyncio.timeout(wait_seconds):
+                await event.wait()
+        except TimeoutError:
+            return None
+        finally:
+            if self._dialog_waiters.get(key) is event:
+                self._dialog_waiters.pop(key, None)
+
+        run = await self.store.get_run(run_id)
+        if run and run.panel and run.panel.dialog and run.panel.dialog.id == dialog_id:
+            return run.panel.dialog.answer
         return None
 
     def _period_start(self, period: Period) -> datetime:

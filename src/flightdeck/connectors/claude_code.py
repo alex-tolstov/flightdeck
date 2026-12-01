@@ -28,6 +28,7 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 
+from flightdeck.artifacts import format_directives_for_agent
 from flightdeck.connectors.base import Connector
 from flightdeck.models import (
     Event,
@@ -352,6 +353,22 @@ class ClaudeCodeConnector(Connector):
             batch = self.handle_hook(payload)
             if batch:
                 await self.emit(batch)
+            sid = payload.get("session_id")
+            event = payload.get("hook_event_name")
+            hub = getattr(request.app.state, "hub", None)
+            if hub and isinstance(sid, str) and event in (
+                "SessionStart",
+                "UserPromptSubmit",
+                "PostToolUse",
+            ):
+                directives = await hub.claim_directives(self.run_id(sid))
+                if directives:
+                    return {
+                        "hookSpecificOutput": {
+                            "hookEventName": event,
+                            "additionalContext": format_directives_for_agent(directives),
+                        }
+                    }
             return {}  # an empty hook response never blocks Claude Code
 
         return router

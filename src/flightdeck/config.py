@@ -64,6 +64,14 @@ class ServerConfig(BaseModel):
     event_retention_days: int = 14
     # Where "today" starts for usage totals, e.g. "Europe/Helsinki".
     timezone: str = "UTC"
+    # Additional local root directories allowed when serving registered run artifacts.
+    artifact_roots: list[str] = Field(
+        default_factory=lambda: [
+            "~/.gemini/antigravity-cli/brain",
+            "~/.gemini/antigravity/brain",
+            "/tmp",
+        ]
+    )
 
 
 class ConnectorConfig(BaseModel):

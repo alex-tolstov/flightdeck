@@ -10,11 +10,18 @@ from flightdeck.connectors.base import Connector
 
 def _builtins() -> dict[str, type[Connector]]:
     from flightdeck.connectors.anthropic import AnthropicUsageConnector
+    from flightdeck.connectors.antigravity import AntigravityConnector
     from flightdeck.connectors.claude_code import ClaudeCodeConnector
     from flightdeck.connectors.demo import DemoConnector
     from flightdeck.connectors.moonshot import MoonshotConnector
 
-    classes = [AnthropicUsageConnector, ClaudeCodeConnector, DemoConnector, MoonshotConnector]
+    classes = [
+        AnthropicUsageConnector,
+        AntigravityConnector,
+        ClaudeCodeConnector,
+        DemoConnector,
+        MoonshotConnector,
+    ]
     return {cls.type: cls for cls in classes}
 
 

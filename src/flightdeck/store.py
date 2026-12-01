@@ -8,8 +8,18 @@ from datetime import datetime, timedelta
 from sqlalchemy import delete, desc, select
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
-from flightdeck.db import BalanceRow, EventRow, RunRow, UsageRow
-from flightdeck.models import Balance, Event, Run, RunState, Usage, utcnow
+from flightdeck.db import BalanceRow, DirectiveRow, EventRow, RunRow, UsageRow
+from flightdeck.models import (
+    Balance,
+    Directive,
+    DirectiveKind,
+    DirectiveStatus,
+    Event,
+    Run,
+    RunState,
+    Usage,
+    utcnow,
+)
 
 
 class Store:
@@ -180,3 +190,93 @@ class Store:
                         amount=r.amount, limit=r.limit, currency=r.currency)
                 for r in rows
             ]
+
+    # -- directives ---------------------------------------------------------
+
+    @staticmethod
+    def _to_directive(row: DirectiveRow) -> Directive:
+        return Directive(
+            id=row.id,
+            run_id=row.run_id,
+            kind=DirectiveKind(row.kind),
+            dialog_id=row.dialog_id,
+            text=row.text,
+            status=DirectiveStatus(row.status),
+            created_at=row.created_at,
+            delivered_at=row.delivered_at,
+            expires_at=row.expires_at,
+        )
+
+    async def enqueue_directive(self, directive: Directive) -> Directive:
+        """Persist a directive, coalescing duplicate pending request_status items."""
+        now = utcnow()
+        async with self._sessions() as s, s.begin():
+            if directive.kind == DirectiveKind.request_status:
+                existing = await s.scalar(
+                    select(DirectiveRow).where(
+                        DirectiveRow.run_id == directive.run_id,
+                        DirectiveRow.kind == DirectiveKind.request_status.value,
+                        DirectiveRow.status == DirectiveStatus.pending.value,
+                    )
+                )
+                if existing is not None:
+                    if existing.expires_at is None or existing.expires_at > now:
+                        existing.expires_at = directive.expires_at
+                        return self._to_directive(existing)
+                    existing.status = DirectiveStatus.expired.value
+            row = DirectiveRow(
+                id=directive.id,
+                run_id=directive.run_id,
+                kind=directive.kind.value,
+                dialog_id=directive.dialog_id,
+                text=directive.text,
+                status=directive.status.value,
+                created_at=directive.created_at,
+                delivered_at=directive.delivered_at,
+                expires_at=directive.expires_at,
+            )
+            s.add(row)
+            return directive
+
+    async def claim_directives(self, run_id: str) -> list[Directive]:
+        """Atomically mark non-expired pending directives for a run as delivered."""
+        now = utcnow()
+        claimed: list[Directive] = []
+        async with self._sessions() as s, s.begin():
+            rows = (
+                await s.scalars(
+                    select(DirectiveRow)
+                    .where(
+                        DirectiveRow.run_id == run_id,
+                        DirectiveRow.status == DirectiveStatus.pending.value,
+                    )
+                    .order_by(DirectiveRow.created_at)
+                )
+            ).all()
+            for row in rows:
+                if row.expires_at and row.expires_at <= now:
+                    row.status = DirectiveStatus.expired.value
+                    continue
+                row.status = DirectiveStatus.delivered.value
+                row.delivered_at = now
+                claimed.append(self._to_directive(row))
+        return claimed
+
+    async def list_directives(self, run_id: str, *, limit: int = 20) -> list[Directive]:
+        now = utcnow()
+        async with self._sessions() as s:
+            rows = (
+                await s.scalars(
+                    select(DirectiveRow)
+                    .where(DirectiveRow.run_id == run_id)
+                    .order_by(desc(DirectiveRow.created_at))
+                    .limit(limit)
+                )
+            ).all()
+            out: list[Directive] = []
+            for row in rows:
+                d = self._to_directive(row)
+                if d.status == DirectiveStatus.pending and d.expires_at and d.expires_at <= now:
+                    d.status = DirectiveStatus.expired
+                out.append(d)
+            return out
