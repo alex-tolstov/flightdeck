@@ -17,13 +17,37 @@ from pydantic import BaseModel, ConfigDict, Field
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 
-def _expand(value: Any) -> Any:
+def _parse_dotenv(path: Path) -> dict[str, str]:
+    """Parse simple KEY=VALUE lines from a .env file without external deps."""
+    if not path.is_file():
+        return {}
+    out: dict[str, str] = {}
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if not key:
+            continue
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        out[key] = val
+    return out
+
+
+def _expand(value: Any, env: dict[str, str]) -> Any:
     if isinstance(value, str):
-        return _ENV_PATTERN.sub(lambda m: os.environ.get(m.group(1), m.group(2) or ""), value)
+        return _ENV_PATTERN.sub(lambda m: env.get(m.group(1), m.group(2) or ""), value)
     if isinstance(value, list):
-        return [_expand(v) for v in value]
+        return [_expand(v, env) for v in value]
     if isinstance(value, dict):
-        return {k: _expand(v) for k, v in value.items()}
+        return {k: _expand(v, env) for k, v in value.items()}
     return value
 
 
@@ -73,15 +97,29 @@ class Settings(BaseModel):
     alerts: AlertsConfig = Field(default_factory=AlertsConfig)
 
     @classmethod
-    def load(cls, path: str | os.PathLike[str] | None = None) -> Settings:
+    def load(
+        cls, path: str | os.PathLike[str] | None = None, *, load_dotenv: bool = True
+    ) -> Settings:
         path = path or os.environ.get("FLIGHTDECK_CONFIG")
+        env: dict[str, str] = {}
+        if load_dotenv:
+            dotenv_candidates = [Path(".env")]
+            if path:
+                cfg_env = Path(path).resolve().parent / ".env"
+                if cfg_env != Path(".env").resolve():
+                    dotenv_candidates.insert(0, cfg_env)
+            for candidate in dotenv_candidates:
+                env.update(_parse_dotenv(candidate))
+        # Real process environment variables always take precedence over .env.
+        env.update(os.environ)
+
         data: dict[str, Any] = {}
         if path:
             raw = Path(path).read_text(encoding="utf-8")
-            data = _expand(yaml.safe_load(raw) or {})
+            data = _expand(yaml.safe_load(raw) or {}, env)
         settings = cls.model_validate(data)
-        if url := os.environ.get("FLIGHTDECK_DATABASE_URL"):
+        if url := env.get("FLIGHTDECK_DATABASE_URL"):
             settings.server.database_url = url
-        if token := os.environ.get("FLIGHTDECK_INGEST_TOKEN"):
+        if token := env.get("FLIGHTDECK_INGEST_TOKEN"):
             settings.server.ingest_token = token
         return settings
