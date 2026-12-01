@@ -1,0 +1,44 @@
+# Flightdeck configuration. Copy to config.yaml and run:
+#   flightdeck serve -c config.yaml
+# ${VAR} and ${VAR:-default} are read from the environment; keep secrets there.
+
+server:
+  host: 127.0.0.1          # localhost only. Use 0.0.0.0 behind Tailscale or a proxy,
+  port: 8787               # and set ingest_token when you do.
+  database_url: sqlite+aiosqlite:///./flightdeck.db
+  # database_url: postgresql+asyncpg://flightdeck:secret@db/flightdeck
+  ingest_token: ${FLIGHTDECK_INGEST_TOKEN:-}
+  web_dir: web/dist
+  timezone: Europe/Helsinki  # where "today" starts for usage totals
+
+alerts:
+  usage_limit_ratio: 0.8   # caution at 80% of a spend limit
+  low_balance: 10          # caution under this prepaid balance
+  stale_run_minutes: 30
+
+connectors:
+  # Local Claude Code sessions: transcripts (always) + hooks (when installed,
+  # see `flightdeck hooks claude-code`).
+  - type: claude_code
+    # projects_dir: ~/.claude/projects
+    # emit_usage: true     # token usage per model from local transcripts
+
+  # Anthropic organisation usage and cost (platform.claude.com). Needs an Admin key.
+  - type: anthropic
+    enabled: false
+    admin_key: ${ANTHROPIC_ADMIN_KEY}
+    monthly_limit_usd: 500
+    interval: 300
+
+  # Moonshot / Kimi Open Platform. api_key for the balance, admin_key for usage.
+  - type: moonshot
+    enabled: false
+    api_key: ${MOONSHOT_API_KEY}
+    admin_key: ${MOONSHOT_ADMIN_KEY:-}
+    # base_url: https://api.moonshot.cn   # mainland China platform
+    # currency: CNY
+    interval: 300
+
+  # Fake data for frontend work. Do not combine with real sources.
+  - type: demo
+    enabled: false

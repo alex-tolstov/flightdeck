@@ -1,0 +1,52 @@
+"""Read models the API returns: a run plus the numbers the UI derives from it."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from pydantic import computed_field
+
+from flightdeck.models import PhaseState, Run, utcnow
+
+
+class RunView(Run):
+    @computed_field
+    @property
+    def tokens(self) -> int:
+        return self.total_tokens
+
+    @computed_field
+    @property
+    def phases_done(self) -> int:
+        return sum(1 for p in self.phases if p.state == PhaseState.done)
+
+    @computed_field
+    @property
+    def current_phase_name(self) -> str | None:
+        phase = self.current_phase
+        return phase.name if phase else None
+
+    @computed_field
+    @property
+    def eta_estimated(self) -> datetime | None:
+        """The agent's own ETA, else an estimate from how long finished phases took."""
+        if self.eta:
+            return self.eta
+        finished = [p for p in self.phases if p.state == PhaseState.done
+                    and p.started_at and p.finished_at]
+        remaining = [p for p in self.phases if p.state != PhaseState.done]
+        if not finished or not remaining:
+            return None
+        avg = sum(((p.finished_at - p.started_at) for p in finished), timedelta()) / len(finished)
+        now = utcnow()
+        eta = now + avg * (len(remaining) - 1)
+        current = remaining[0]
+        if current.started_at:
+            eta += max(avg - (now - current.started_at), timedelta())
+        else:
+            eta += avg
+        return eta
+
+    @classmethod
+    def of(cls, run: Run) -> RunView:
+        return cls.model_validate(run.model_dump())

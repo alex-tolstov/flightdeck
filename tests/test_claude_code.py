@@ -1,0 +1,124 @@
+import json
+import shutil
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from flightdeck.connectors.claude_code import ClaudeCodeConnector, hooks_settings
+from flightdeck.models import PhaseState, RunState
+
+from .conftest import FIXTURES
+
+SID = "11111111-2222-3333-4444-555555555555"
+
+
+async def _noop(batch):
+    return None
+
+
+def make(tmp_path: Path, **options) -> ClaudeCodeConnector:
+    projects = tmp_path / "projects"
+    shutil.copytree(FIXTURES / "projects", projects)
+    return ClaudeCodeConnector("claude_code", {"projects_dir": str(projects),
+                                               "lookback_hours": 24 * 365 * 10, **options},
+                               emit=_noop)
+
+
+async def test_transcript_tokens_are_counted_once_per_message(tmp_path):
+    c = make(tmp_path)
+    batch = await c.poll()
+    assert len(batch.runs) == 1
+    run = batch.runs[0]
+    assert run.id == f"claude_code:{SID}"
+    assert (run.cwd, run.branch, run.project) == ("/home/alex/code/app", "feat/x", "app")
+    assert run.harness_version == "2.1.300"
+    assert run.title == "Migrate the events table to ClickHouse"
+    by_model = {(m.model, m.role): m for m in run.models}
+    opus = by_model[("claude-opus-5-5", "main")]
+    # msg_1 appears on two lines with the same usage; it must count once.
+    assert (opus.input_tokens, opus.output_tokens) == (1000, 200)
+    assert (opus.cache_read_tokens, opus.cache_write_tokens) == (5000, 300)
+    assert opus.provider == "anthropic"
+    assert by_model[("claude-haiku-5-5", "subagent")].output_tokens == 50
+    assert not any(m.model == "<synthetic>" for m in run.models)
+    assert any(line.startswith("→ Bash") for line in run.log_tail)
+
+    hours = {(u.model, u.bucket_start.hour) for u in batch.usage}
+    assert hours == {("claude-opus-5-5", 9), ("claude-haiku-5-5", 9)}
+
+
+async def test_only_new_lines_are_read(tmp_path):
+    c = make(tmp_path)
+    await c.poll()
+    second = await c.poll()
+    assert second.runs == [] and second.usage == []
+
+    path = next((tmp_path / "projects").rglob("*.jsonl"))
+    with path.open("a") as fh:
+        line = json.dumps({"sessionId": SID, "type": "assistant",
+                           "timestamp": "2026-11-25T10:10:00Z",
+                           "message": {"id": "msg_9", "model": "claude-opus-5-5",
+                                       "usage": {"input_tokens": 7, "output_tokens": 3}}})
+        fh.write(line[:-1])  # everything but the closing brace
+    # The line has no newline yet, so it waits for the next poll.
+    assert (await c.poll()).runs == []
+    with path.open("a") as fh:
+        fh.write("}\n")
+    run = (await c.poll()).runs[0]
+    opus = next(m for m in run.models if m.model == "claude-opus-5-5")
+    assert opus.input_tokens == 1007
+
+
+async def test_heuristic_state_from_file_age(tmp_path):
+    c = make(tmp_path)
+    c._read_new_lines()
+    last = datetime(2026, 11, 25, 10, 5, tzinfo=UTC)
+    assert c._collect(now=last + timedelta(seconds=30)).runs[0].state == RunState.working
+    c.parser.sessions[SID].dirty = True
+    assert c._collect(now=last + timedelta(hours=1)).runs[0].state == RunState.review
+    c.parser.sessions[SID].dirty = True
+    assert c._collect(now=last + timedelta(hours=7)).runs[0].state == RunState.done
+
+
+async def test_hooks_drive_state_and_phases(tmp_path):
+    c = make(tmp_path)
+    base = {"session_id": SID, "cwd": "/home/alex/code/app"}
+
+    b = c.handle_hook({**base, "hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                       "tool_input": {"command": "terraform apply"}})
+    assert b.runs[0].state == RunState.waiting
+    assert b.runs[0].message == "Allow Bash: terraform apply?"
+
+    b = c.handle_hook({**base, "hook_event_name": "TaskCreated", "task_id": "1",
+                       "task_subject": "Analyse schema"})
+    assert b.runs[0].phase_ops[0].name == "Analyse schema"
+    b = c.handle_hook({**base, "hook_event_name": "PreToolUse", "tool_name": "TaskUpdate",
+                       "tool_input": {"taskId": "1", "status": "in_progress"}})
+    assert b.runs[0].phase_ops[0].state == PhaseState.active
+    b = c.handle_hook({**base, "hook_event_name": "TaskCompleted", "task_id": "1"})
+    assert b.runs[0].phase_ops[0].state == PhaseState.done
+
+    b = c.handle_hook({**base, "hook_event_name": "PreToolUse", "tool_name": "TodoWrite",
+                       "tool_input": {"todos": [
+                           {"content": "Plan", "status": "completed"},
+                           {"content": "Build", "status": "in_progress"},
+                           {"content": "Test", "status": "pending"}]}})
+    assert [p.state for p in b.runs[0].phases] == [
+        PhaseState.done, PhaseState.active, PhaseState.todo]
+
+    b = c.handle_hook({**base, "hook_event_name": "Stop",
+                       "last_assistant_message": "All done.\nDetails..."})
+    assert (b.runs[0].state, b.runs[0].message) == (RunState.review, "All done.")
+
+    # Once hooks are seen, transcript polls no longer guess the state.
+    polled = await c.poll()
+    assert polled.runs[0].state is None
+
+    b = c.handle_hook({**base, "hook_event_name": "SessionEnd", "reason": "prompt_input_exit"})
+    assert b.runs[0].state == RunState.done
+
+
+def test_hooks_settings_shape():
+    s = hooks_settings("http://127.0.0.1:8787/api/hooks/claude-code/hook", with_token=True)
+    handler = s["hooks"]["Notification"][0]["hooks"][0]
+    assert handler["type"] == "http"
+    assert handler["allowedEnvVars"] == ["FLIGHTDECK_INGEST_TOKEN"]

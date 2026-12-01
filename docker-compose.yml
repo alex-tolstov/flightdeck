@@ -1,0 +1,34 @@
+# The hosted shape: hub + PostgreSQL. For local use, `uv run flightdeck serve` is enough.
+services:
+  hub:
+    build: .
+    ports: ["8787:8787"]
+    environment:
+      FLIGHTDECK_DATABASE_URL: postgresql+asyncpg://flightdeck:flightdeck@db/flightdeck
+      FLIGHTDECK_INGEST_TOKEN: ${FLIGHTDECK_INGEST_TOKEN:?set FLIGHTDECK_INGEST_TOKEN}
+      ANTHROPIC_ADMIN_KEY: ${ANTHROPIC_ADMIN_KEY:-}
+      MOONSHOT_API_KEY: ${MOONSHOT_API_KEY:-}
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+      # Uncomment to read Claude Code transcripts from the Docker host:
+      # - ~/.claude/projects:/home/flightdeck/.claude/projects:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: flightdeck
+      POSTGRES_PASSWORD: flightdeck
+      POSTGRES_DB: flightdeck
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flightdeck"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:

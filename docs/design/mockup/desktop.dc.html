@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Командный пункт — главный экран</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B0E12}
+.p{background:#12161C;border:1px solid #1F2630;border-radius:10px;padding:16px;box-sizing:border-box;min-width:0}
+.h{font:500 12px/1.2 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:#8A94A3;margin:0}
+.m{font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+.chip{font:400 11px/1 'JetBrains Mono',monospace;color:#AEB6C2;border:1px solid #2A3340;border-radius:4px;padding:3px 6px;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.btn{font:500 12px/1 Inter,sans-serif;padding:9px 12px;min-height:32px;border-radius:6px;border:1px solid #2A3340;background:#171C23;color:#E6EAF0;cursor:pointer}
+.row{display:flex;gap:10px;font:400 12px/1.5 'JetBrains Mono',monospace}
+a{color:#4CC9F0}a:hover{color:#8BDDF5}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0B0E12; color: #E6EAF0; font-family: Inter, sans-serif; font-size: 14px; padding: 20px; box-sizing: border-box">
+<div style="max-width: 1440px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px">
+<div style="display: flex; align-items: center; gap: 12px">
+<svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="#E6EAF0" stroke-width="1.5" aria-hidden="true"><circle cx="14" cy="14" r="11"></circle><circle cx="14" cy="14" r="4"></circle><path d="M14 1v6M14 21v6M1 14h6M21 14h6"></path></svg>
+<div>
+<div style="font-weight: 600; font-size: 16px; letter-spacing: .02em">Командный пункт</div>
+<div class="m" style="font-size: 12px; color: #8A94A3">5 источников · 2 провайдера · синк 11:47:12</div>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px">
+<div class="m" style="font-size: 12px; color: #8A94A3">UTC 09:47</div>
+<div class="m" style="font-size: 20px; font-weight: 500">11:47 <span style="font-size: 12px; color: #8A94A3">ср 25 ноя · Helsinki</span></div>
+<button class="btn" style="display: flex; align-items: center; gap: 8px; color: #8A94A3"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>Команда или поиск <span class="m">⌘K</span></button>
+</div>
+</header>
+
+<section aria-label="Табло сигнализации" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px">
+<div style="background: #2A1F08; border: 1px solid #F5A524; border-radius: 8px; padding: 10px 12px"><div class="h" style="color: #FFC861">Ждёт ввода</div><div class="m" style="font-size: 22px; color: #FFC861; margin-top: 4px">2 агента</div></div>
+<div style="background: #2A0F10; border: 1px solid #F26D6D; border-radius: 8px; padding: 10px 12px"><div class="h" style="color: #FF9A9A">Ошибка</div><div class="m" style="font-size: 22px; color: #FF9A9A; margin-top: 4px">1 сессия</div></div>
+<div style="background: #12161C; border: 1px solid #1F2630; border-radius: 8px; padding: 10px 12px"><div class="h">Ближайший финиш</div><div class="m" style="font-size: 22px; margin-top: 4px">9 мин <span style="font-size: 12px; color: #8A94A3">cv-tailoring</span></div></div>
+<div style="background: #12161C; border: 1px solid #1F2630; border-radius: 8px; padding: 10px 12px"><div class="h">Anthropic · месяц</div><div class="m" style="font-size: 22px; margin-top: 4px">64% <span style="font-size: 12px; color: #8A94A3">лимита</span></div></div>
+<div style="background: #12161C; border: 1px solid #1F2630; border-radius: 8px; padding: 10px 12px"><div class="h">Moonshot · баланс</div><div class="m" style="font-size: 22px; margin-top: 4px">[остаток]</div></div>
+<div style="background: #12161C; border: 1px solid #1F2630; border-radius: 8px; padding: 10px 12px"><div class="h">Источники</div><div class="m" style="font-size: 22px; color: #3DD68C; margin-top: 4px">норма</div></div>
+</section>
+
+<section class="p" style="display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px">
+<div style="display: flex; align-items: baseline; gap: 12px"><h2 class="h">Агенты</h2><span style="font-size: 12px; color: #7D8794">нажми на карточку, чтобы раскрыть</span></div>
+<div class="m" style="display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: #8A94A3">
+<span style="display: flex; align-items: center; gap: 6px"><span class="dot" style="background: #F5A524"></span>ждёт 2</span>
+<span style="display: flex; align-items: center; gap: 6px"><span class="dot" style="background: #4CC9F0"></span>работает 2</span>
+<span style="display: flex; align-items: center; gap: 6px"><span class="dot" style="background: #3DD68C"></span>на ревью 1</span>
+<span style="display: flex; align-items: center; gap: 6px"><span class="dot" style="background: #F26D6D"></span>ошибка 1</span>
+<span style="display: flex; align-items: center; gap: 6px; margin-left: 8px"><span class="dot" style="background: #E08A65; border-radius: 2px"></span>Anthropic</span>
+<span style="display: flex; align-items: center; gap: 6px"><span class="dot" style="background: #A78BFA; border-radius: 2px"></span>Moonshot</span>
+</div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 10px">
+<sc-for list="{{agents}}" as="a" hint-placeholder-count="6">
+<article style="grid-column: {{a.span}}; border: 1px solid {{a.bd}}; background: {{a.bg}}; border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0">
+<button onClick="{{a.pick}}" aria-expanded="{{a.open}}" style="all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+<span class="dot" style="background: {{a.c}}"></span>
+<span class="m" style="font-weight: 500">{{a.name}}</span>
+<span class="chip">{{a.harness}}</span>
+<span class="chip">{{a.where}}</span>
+<span class="m" style="margin-left: auto; font-size: 12px; color: {{a.tc}}">{{a.stLabel}}</span>
+<span class="m" style="font-size: 12px; color: #8A94A3">{{a.chev}}</span>
+</button>
+<div style="color: {{a.tc}}">{{a.msg}}</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; gap: 3px" role="img" aria-label="{{a.phaseNow}}">
+<sc-for list="{{a.segs}}" as="s" hint-placeholder-count="4"><div style="flex: 1; height: 6px; border-radius: 2px; background: {{s.c}}"></div></sc-for>
+</div>
+<div class="m" style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 12px; color: #8A94A3"><span>{{a.phaseNow}}</span><span>ETA <span style="color: #E6EAF0">{{a.eta}}</span></span></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px">
+<sc-for list="{{a.models}}" as="md" hint-placeholder-count="2"><span class="chip"><span class="dot" style="width: 6px; height: 6px; border-radius: 2px; background: {{md.pc}}"></span>{{md.model}}</span></sc-for>
+<span class="m" style="margin-left: auto; font-size: 12px; color: #8A94A3">{{a.time}} · {{a.tok}} ток.</span>
+</div>
+
+<sc-if value="{{a.open}}" hint-placeholder-val="{{ false }}">
+<div style="border-top: 1px solid #2A3340; padding-top: 14px; display: flex; flex-wrap: wrap; gap: 20px">
+<div style="flex: 1 1 260px; min-width: 0">
+<div class="h" style="margin-bottom: 10px">Фазы</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<sc-for list="{{a.phases}}" as="ph" hint-placeholder-count="4">
+<div class="row"><span style="color: {{ph.c}}; width: 70px; flex: none">{{ph.st}}</span><span style="flex: 1; color: {{ph.tc}}">{{ph.n}}. {{ph.name}}</span><span style="color: #7D8794">{{ph.dur}}</span></div>
+</sc-for>
+</div>
+</div>
+<div style="flex: 1 1 260px; min-width: 0">
+<div class="h" style="margin-bottom: 10px">Модели</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<sc-for list="{{a.models}}" as="md" hint-placeholder-count="2">
+<div style="display: flex; flex-direction: column; gap: 2px">
+<div class="row"><span class="dot" style="width: 6px; height: 6px; border-radius: 2px; background: {{md.pc}}; margin-top: 6px"></span><span style="flex: 1">{{md.model}}</span><span style="color: #8A94A3">{{md.tok}}</span></div>
+<div class="row" style="color: #7D8794; padding-left: 16px">{{md.role}} · {{md.provider}}</div>
+</div>
+</sc-for>
+</div>
+</div>
+<div style="flex: 1 1 260px; min-width: 0">
+<div class="h" style="margin-bottom: 10px">Процесс</div>
+<div style="display: flex; flex-direction: column; gap: 4px">
+<sc-for list="{{a.proc}}" as="kv" hint-placeholder-count="5">
+<div class="row"><span style="color: #7D8794; width: 92px; flex: none">{{kv.k}}</span><span style="flex: 1; min-width: 0; overflow-wrap: anywhere">{{kv.v}}</span></div>
+</sc-for>
+</div>
+</div>
+<div style="flex: 1 1 100%; min-width: 0">
+<div class="h" style="margin-bottom: 8px">Последний вывод</div>
+<div class="m" style="background: #0B0E12; border: 1px solid #1F2630; border-radius: 6px; padding: 10px 12px; font-size: 12px; line-height: 1.6; color: #AEB6C2; overflow-x: auto">
+<sc-for list="{{a.log}}" as="ln" hint-placeholder-count="3"><div style="white-space: pre">{{ln}}</div></sc-for>
+</div>
+</div>
+<div style="flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 8px">
+<button class="btn" style="background: #F5A524; color: #0B0E12; border-color: #F5A524">Ответить агенту</button>
+<button class="btn">Открыть терминал</button>
+<button class="btn">Полный лог</button>
+<button class="btn" style="margin-left: auto; color: #FF9A9A">Остановить</button>
+</div>
+</div>
+</sc-if>
+</article>
+</sc-for>
+</div>
+</section>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+<section class="p" style="flex: 999 1 640px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 12px">
+<h2 class="h">Потребление · провайдеры</h2>
+<div style="display: flex; gap: 6px"><button class="btn" style="background: #E6EAF0; color: #0B0E12; border-color: #E6EAF0">Сегодня</button><button class="btn">7 дней</button><button class="btn">Месяц</button></div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px">
+
+<div style="border: 1px solid #1F2630; border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; align-items: center; gap: 8px"><span class="dot" style="background: #E08A65; border-radius: 2px"></span><span style="font-weight: 500">Anthropic</span><span class="m" style="margin-left: auto; font-size: 11px; color: #7D8794">platform.claude.com</span></div>
+<div style="display: flex; gap: 20px; flex-wrap: wrap"><div><div style="font-size: 12px; color: #8A94A3">Токены сегодня</div><div class="m" style="font-size: 22px">4.1M</div></div><div><div style="font-size: 12px; color: #8A94A3">Стоимость</div><div class="m" style="font-size: 22px">[$]</div></div></div>
+<div><div class="m" style="display: flex; justify-content: space-between; font-size: 12px; color: #8A94A3; margin-bottom: 4px"><span>лимит месяца</span><span>64%</span></div><div style="height: 6px; background: #1F2630; border-radius: 3px"><div style="width: 64%; height: 6px; background: #E08A65; border-radius: 3px"></div></div></div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div class="row"><span style="width: 140px; flex: none">claude-opus-5-5</span><div style="flex: 1; align-self: center; height: 4px; background: #1F2630; border-radius: 2px"><div style="width: 56%; height: 4px; background: #E08A65; border-radius: 2px"></div></div><span style="width: 44px; text-align: right; color: #8A94A3">2.3M</span></div>
+<div class="row"><span style="width: 140px; flex: none">claude-sonnet-5-5</span><div style="flex: 1; align-self: center; height: 4px; background: #1F2630; border-radius: 2px"><div style="width: 37%; height: 4px; background: #E08A65; opacity: .75; border-radius: 2px"></div></div><span style="width: 44px; text-align: right; color: #8A94A3">1.5M</span></div>
+<div class="row"><span style="width: 140px; flex: none">claude-haiku-5-5</span><div style="flex: 1; align-self: center; height: 4px; background: #1F2630; border-radius: 2px"><div style="width: 7%; height: 4px; background: #E08A65; opacity: .5; border-radius: 2px"></div></div><span style="width: 44px; text-align: right; color: #8A94A3">0.3M</span></div>
+</div>
+</div>
+
+<div style="border: 1px solid #1F2630; border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; align-items: center; gap: 8px"><span class="dot" style="background: #A78BFA; border-radius: 2px"></span><span style="font-weight: 500">Moonshot</span><span class="m" style="margin-left: auto; font-size: 11px; color: #7D8794">platform.moonshot.ai</span></div>
+<div style="display: flex; gap: 20px; flex-wrap: wrap"><div><div style="font-size: 12px; color: #8A94A3">Токены сегодня</div><div class="m" style="font-size: 22px">1.6M</div></div><div><div style="font-size: 12px; color: #8A94A3">Стоимость</div><div class="m" style="font-size: 22px">[$]</div></div></div>
+<div><div class="m" style="display: flex; justify-content: space-between; font-size: 12px; color: #8A94A3; margin-bottom: 4px"><span>баланс</span><span>[остаток]</span></div><div style="height: 6px; background: #1F2630; border-radius: 3px"><div style="width: 38%; height: 6px; background: #A78BFA; border-radius: 3px"></div></div></div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div class="row"><span style="width: 140px; flex: none">kimi-k2</span><div style="flex: 1; align-self: center; height: 4px; background: #1F2630; border-radius: 2px"><div style="width: 100%; height: 4px; background: #A78BFA; border-radius: 2px"></div></div><span style="width: 44px; text-align: right; color: #8A94A3">1.6M</span></div>
+</div>
+</div>
+
+<div style="border: 1px dashed #2A3340; border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px; justify-content: center">
+<div style="font-weight: 500">Подключить провайдера</div>
+<div style="font-size: 13px; color: #8A94A3">OpenAI, Gemini, OpenRouter, локальные модели через Ollama или любой OpenAI-совместимый API</div>
+<button class="btn" style="align-self: flex-start">+ Добавить коннектор</button>
+</div>
+</div>
+
+<div>
+<div class="m" style="display: flex; justify-content: space-between; font-size: 12px; color: #8A94A3; margin-bottom: 6px"><span>токены по дням</span><span>чт — ср</span></div>
+<div style="display: flex; align-items: flex-end; gap: 8px; height: 72px" role="img" aria-label="Токены по дням за 7 дней, Anthropic и Moonshot">
+<div style="flex: 1; display: flex; flex-direction: column; gap: 2px"><div style="height: 10px; background: #A78BFA; border-radius: 2px"></div><div style="height: 30px; background: #E08A65; border-radius: 2px"></div></div>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 2px"><div style="height: 6px; background: #A78BFA; border-radius: 2px"></div><div style="height: 38px; background: #E08A65; border-radius: 2px"></div></div>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 2px"><div style="height: 4px; background: #A78BFA; border-radius: 2px"></div><div style="height: 14px; background: #E08A65; border-radius: 2px"></div></div>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 2px"><div style="height: 4px; background: #A78BFA; border-radius: 2px"></div><div style="height: 10px; background: #E08A65; border-radius: 2px"></div></div>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 2px"><div style="height: 16px; background: #A78BFA; border-radius: 2px"></div><div style="height: 34px; background: #E08A65; border-radius: 2px"></div></div>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 2px"><div style="height: 12px; background: #A78BFA; border-radius: 2px"></div><div style="height: 44px; background: #E08A65; border-radius: 2px"></div></div>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 2px"><div style="height: 18px; background: #A78BFA; border-radius: 2px; outline: 1px solid #E6EAF0; outline-offset: 1px"></div><div style="height: 46px; background: #E08A65; border-radius: 2px; outline: 1px solid #E6EAF0; outline-offset: 1px"></div></div>
+</div>
+</div>
+</section>
+
+<section class="p" style="flex: 1 1 340px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; justify-content: space-between; align-items: baseline">
+<h2 class="h">Лента событий</h2>
+<span class="m" style="font-size: 12px; color: #3DD68C">● live</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 7px">
+<div class="row"><span style="color: #7D8794">11:46</span><span>cv-tailoring: фаза 2/3 · сборка PDF</span></div>
+<div class="row"><span style="color: #7D8794">11:31</span><span style="color: #A78BFA">moonshot: баланс ниже 40%</span></div>
+<div class="row"><span style="color: #7D8794">11:22</span><span style="color: #FFC861">pg-to-clickhouse ждёт подтверждения</span></div>
+<div class="row"><span style="color: #7D8794">11:19</span><span>career-intel: 34/120 вакансий</span></div>
+<div class="row"><span style="color: #7D8794">11:17</span><span style="color: #FFC861">vpn-tool ждёт подтверждения</span></div>
+<div class="row"><span style="color: #7D8794">11:05</span><span style="color: #FF9A9A">astro-nightstars: тесты упали</span></div>
+<div class="row"><span style="color: #7D8794">11:00</span><span style="color: #E08A65">anthropic: 4M токенов за день</span></div>
+<div class="row"><span style="color: #7D8794">10:51</span><span style="color: #7EE2B0">lambda-cost завершён, 4/4</span></div>
+<div class="row"><span style="color: #7D8794">10:42</span><span>pg-to-clickhouse: старт сессии</span></div>
+</div>
+</section>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1560}}'>
+class Component extends DCLogic {
+constructor(props) { super(props); this.state = { sel: 'pg' }; }
+renderVals() {
+const C = { wait: '#F5A524', run: '#4CC9F0', done: '#3DD68C', fail: '#F26D6D', todo: '#1F2630' };
+const T = { wait: '#FFC861', run: '#E6EAF0', done: '#7EE2B0', fail: '#FF9A9A', todo: '#7D8794' };
+const BG = { wait: '#17140C', run: '#0F1318', done: '#0E1612', fail: '#160F11' };
+const BD = { wait: '#F5A524', run: '#1F2630', done: '#1E4A34', fail: '#5A2226' };
+const SL = { wait: 'ждёт ввода', run: 'работает', done: 'на ревью', fail: 'ошибка' };
+const PL = { wait: 'ждёт', run: 'идёт', done: 'готово', fail: 'ошибка', todo: 'в очереди' };
+const PC = { Anthropic: '#E08A65', Moonshot: '#A78BFA' };
+const raw = [
+{ id: 'pg', name: 'pg-to-clickhouse', harness: 'Claude Code', where: 'локально', st: 'wait', msg: 'Подтвердить DROP старой партиции events_2025_q3?', eta: '~35 мин после ответа', time: '1ч05м', tok: '1.2M',
+  phases: [['Анализ схемы', 'done', '6 мин'], ['DDL в ClickHouse', 'done', '11 мин'], ['Перенос партиций', 'wait', '25 мин'], ['Сверка данных', 'todo', ''], ['Отчёт', 'todo', '']],
+  models: [['оркестратор', 'claude-opus-5-5', 'Anthropic', '820K'], ['сабагенты ×3', 'claude-sonnet-5-5', 'Anthropic', '410K']],
+  proc: [['pid', '48211'], ['хост', 'macbook · локально'], ['cwd', '~/work/cyvers/pg-to-ch'], ['ветка', 'migrate/events-partitions'], ['старт', '10:42'], ['in / out', '1.05M / 180K'], ['стоимость', '[$]']],
+  log: ['$ clickhouse-client -q "SELECT count() FROM events_2025_q3"', '18204551', 'сверка с PostgreSQL: совпадает', '? DROP TABLE events_2025_q3 в PostgreSQL. Подтвердить? [y/n]'] },
+{ id: 'vpn', name: 'vpn-tool', harness: 'OpenCode', where: 'локально', st: 'wait', msg: 'Разрешить terraform apply для eu-north-1?', eta: '~10 мин после ответа', time: '30 мин', tok: '310K',
+  phases: [['План инфраструктуры', 'done', '9 мин'], ['terraform plan', 'done', '4 мин'], ['terraform apply', 'wait', ''], ['Smoke-тест', 'todo', '']],
+  models: [['агент', 'kimi-k2', 'Moonshot', '310K']],
+  proc: [['pid', '51007'], ['хост', 'macbook · локально'], ['cwd', '~/code/vpn-tool'], ['ветка', 'infra/eu-north'], ['старт', '11:17'], ['in / out', '270K / 40K'], ['стоимость', '[$]']],
+  log: ['Plan: 7 to add, 1 to change, 0 to destroy.', '? terraform apply. Подтвердить? [y/n]'] },
+{ id: 'astro', name: 'astro-nightstars', harness: 'Claude Code', where: 'облако', st: 'fail', msg: 'Тесты упали: 2 из 48, ephemeris.spec.ts', eta: 'остановлен', time: '41 мин', tok: '690K',
+  phases: [['Рефакторинг расчёта эфемерид', 'done', '22 мин'], ['Обновление API', 'done', '12 мин'], ['Тесты', 'fail', '7 мин'], ['PR', 'todo', '']],
+  models: [['агент', 'claude-sonnet-5-5', 'Anthropic', '690K']],
+  proc: [['сессия', 'cloud · claude.ai/code'], ['репо', 'astro-nightstars'], ['ветка', 'refactor/ephemeris'], ['старт', '10:24'], ['in / out', '600K / 90K'], ['стоимость', 'по подписке']],
+  log: ['FAIL ephemeris.spec.ts', '  ✕ moon phase at 2026-12-04 (expected 0.98, got 0.97)', '  ✕ rise time in Helsinki (off by 61s)', 'Tests: 2 failed, 46 passed'] },
+{ id: 'cv', name: 'cv-tailoring', harness: 'Claude Code', where: 'локально', st: 'run', msg: 'Собирает PDF-превью резюме', eta: '9 мин', time: '29 мин', tok: '540K',
+  phases: [['Компонент PdfPreview', 'done', '14 мин'], ['Сборка PDF', 'run', '15 мин'], ['Тесты', 'todo', '']],
+  models: [['агент', 'claude-sonnet-5-5', 'Anthropic', '470K'], ['ревьюер', 'claude-haiku-5-5', 'Anthropic', '70K']],
+  proc: [['pid', '49930'], ['хост', 'macbook · локально'], ['cwd', '~/code/cv-tailoring'], ['ветка', 'feat/pdf-preview'], ['старт', '11:18'], ['in / out', '460K / 80K'], ['стоимость', '[$]']],
+  log: ['vite build --mode pdf', '✓ 214 modules transformed', 'рендер шаблона 2 из 3...'] },
+{ id: 'career', name: 'career-intel', harness: 'OpenCode', where: 'облако', st: 'run', msg: 'Разбирает вакансии: 34 из 120', eta: '~40 мин', time: '28 мин', tok: '820K',
+  phases: [['Сбор вакансий', 'run', '28 мин'], ['Нормализация', 'todo', ''], ['Скоринг под профиль', 'todo', '']],
+  models: [['агент', 'kimi-k2', 'Moonshot', '640K'], ['скоринг', 'claude-haiku-5-5', 'Anthropic', '180K']],
+  proc: [['хост', 'vps · облако'], ['cwd', '/srv/career-intel'], ['ветка', 'main'], ['старт', '11:19'], ['in / out', '730K / 90K'], ['стоимость', '[$]']],
+  log: ['fetch page 12/40', 'parsed 34 vacancies, 3 duplicates skipped'] },
+{ id: 'lambda', name: 'lambda-cost', harness: 'Claude Code', where: 'локально', st: 'done', msg: 'Готово: отчёт и 3 изменённых файла', eta: 'завершён 10:51', time: '48 мин', tok: '1.1M',
+  phases: [['Сбор метрик', 'done', '10 мин'], ['Анализ cold start', 'done', '18 мин'], ['Правки конфигов', 'done', '14 мин'], ['Отчёт', 'done', '6 мин']],
+  models: [['агент', 'claude-opus-5-5', 'Anthropic', '1.1M']],
+  proc: [['pid', 'завершён'], ['хост', 'macbook · локально'], ['cwd', '~/work/cyvers/lambda-collector'], ['ветка', 'perf/cold-start'], ['старт', '10:03'], ['in / out', '950K / 150K'], ['стоимость', '[$]']],
+  log: ['report.md записан', '3 files changed, 41 insertions(+), 12 deletions(-)'] }
+];
+const agents = raw.map((a) => {
+  const open = this.state.sel === a.id;
+  const i = a.phases.findIndex((p) => p[1] !== 'done');
+  const cur = i === -1 ? a.phases.length - 1 : i;
+  const doneN = a.phases.filter((p) => p[1] === 'done').length;
+  return {
+    ...a, open, c: C[a.st], tc: T[a.st], bg: BG[a.st], bd: BD[a.st], stLabel: SL[a.st],
+    span: open ? '1 / -1' : 'auto', chev: open ? '▴' : '▾',
+    phaseNow: 'фаза ' + (i === -1 ? doneN : cur + 1) + '/' + a.phases.length + ' · ' + a.phases[cur][0] + ' · готово ' + doneN,
+    segs: a.phases.map((p) => ({ c: C[p[1]] })),
+    phases: a.phases.map((p, n) => ({ n: n + 1, name: p[0], st: PL[p[1]], c: C[p[1]] === '#1F2630' ? '#7D8794' : C[p[1]], tc: p[1] === 'todo' ? '#8A94A3' : '#E6EAF0', dur: p[2] })),
+    models: a.models.map((m) => ({ role: m[0], model: m[1], provider: m[2], tok: m[3], pc: PC[m[2]] })),
+    proc: a.proc.map((p) => ({ k: p[0], v: p[1] })),
+    pick: () => this.setState({ sel: open ? null : a.id })
+  };
+});
+return { agents };
+}
+}
+</script>
+</body>
+</html>

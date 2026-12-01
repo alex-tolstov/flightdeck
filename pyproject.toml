@@ -1,0 +1,69 @@
+[project]
+name = "flightdeck"
+version = "0.1.0"
+description = "A self-hosted command center for AI agent sessions and model provider usage"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+authors = [{ name = "Flightdeck contributors" }]
+keywords = ["dashboard", "ai-agents", "claude-code", "llm", "observability"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Framework :: FastAPI",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Monitoring",
+]
+dependencies = [
+    "fastapi>=0.118",
+    "uvicorn[standard]>=0.37",
+    "pydantic>=2.12",
+    "pydantic-settings>=2.11",
+    "sqlalchemy[asyncio]>=2.0.43",
+    "aiosqlite>=0.21",
+    "httpx>=0.28",
+    "sse-starlette>=3.0",
+    "pyyaml>=6.0.3",
+]
+
+[project.optional-dependencies]
+postgres = ["asyncpg>=0.30"]
+mcp = ["mcp>=1.16"]
+
+[project.scripts]
+flightdeck = "flightdeck.cli:main"
+
+[project.entry-points."flightdeck.connectors"]
+claude_code = "flightdeck.connectors.claude_code:ClaudeCodeConnector"
+anthropic = "flightdeck.connectors.anthropic:AnthropicUsageConnector"
+moonshot = "flightdeck.connectors.moonshot:MoonshotConnector"
+demo = "flightdeck.connectors.demo:DemoConnector"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4",
+    "pytest-asyncio>=1.2",
+    "ruff>=0.13",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/flightdeck"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]

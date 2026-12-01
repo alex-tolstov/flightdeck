@@ -1,0 +1,94 @@
+import { formatShortDate, formatTimeHM, formatTimeHMS, formatUtcHM } from "../format";
+import type { StreamStatus } from "../types";
+
+interface HeaderProps {
+  now: Date;
+  lastSync: Date | null;
+  sourceCount: number;
+  providerCount: number;
+  streamStatus: StreamStatus;
+  onOpenPalette: () => void;
+}
+
+export function Header({
+  now,
+  lastSync,
+  sourceCount,
+  providerCount,
+  streamStatus,
+  onOpenPalette,
+}: HeaderProps) {
+  const syncText = lastSync ? formatTimeHMS(lastSync) : "--:--:--";
+  const syncShort = lastSync ? formatTimeHM(lastSync) : "--:--";
+  const statusColor =
+    streamStatus === "live"
+      ? "#3DD68C"
+      : streamStatus === "reconnecting" || streamStatus === "connecting"
+        ? "#F5A524"
+        : "#F26D6D";
+
+  return (
+    <>
+      <header className="header desktop-only">
+        <div className="header-brand">
+          <svg
+            width="28"
+            height="28"
+            viewBox="0 0 28 28"
+            fill="none"
+            stroke="#E6EAF0"
+            strokeWidth="1.5"
+            aria-hidden="true"
+          >
+            <circle cx="14" cy="14" r="11" />
+            <circle cx="14" cy="14" r="4" stroke={statusColor} />
+            <path d="M14 1v6M14 21v6M1 14h6M21 14h6" />
+          </svg>
+          <div>
+            <div className="brand-title">Flightdeck</div>
+            <div className="brand-sub mono">
+              {sourceCount} {sourceCount === 1 ? "source" : "sources"} · {providerCount}{" "}
+              {providerCount === 1 ? "provider" : "providers"} · sync {syncText}
+            </div>
+          </div>
+        </div>
+        <div className="header-right">
+          <div className="clock-utc mono">UTC {formatUtcHM(now)}</div>
+          <div className="clock-local mono">
+            {formatTimeHM(now)}
+            <span className="clock-date">{formatShortDate(now)}</span>
+          </div>
+          <button type="button" className="btn cmd-btn" onClick={onOpenPalette}>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="7" />
+              <path d="M20 20l-3.5-3.5" />
+            </svg>
+            Command or search <span className="mono">⌘K</span>
+          </button>
+        </div>
+      </header>
+
+      <header className="header mobile-only">
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div>
+            <div className="brand-title">Flightdeck</div>
+            <div className="brand-sub mono">
+              {formatShortDate(now)} · sync {syncShort}
+            </div>
+          </div>
+          <div className="mono" style={{ fontSize: 22, fontWeight: 500 }}>
+            {formatTimeHM(now)}
+          </div>
+        </div>
+      </header>
+    </>
+  );
+}

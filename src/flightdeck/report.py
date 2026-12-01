@@ -1,0 +1,109 @@
+"""The agent progress protocol.
+
+Any agent, in any harness, can tell the hub where it is in its plan with one
+small JSON document: POST /api/report, or the ``report_progress`` MCP tool,
+which posts the same document.
+
+    {"cwd": "/home/me/code/app",            # or "run_id": "claude_code:<session>"
+     "phases": ["Analyse", "Migrate", "Verify"],
+     "phase": "Migrate",                      # current phase; earlier ones become done
+     "eta_minutes": 25,
+     "message": "Moving partition 3 of 8"}
+
+Every field is optional. ``phases`` replaces the plan (phases keep their state
+when their name is unchanged); ``phase`` marks progress through it;
+``complete_phase`` closes one; ``state`` overrides the run state.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime, timedelta
+
+from pydantic import BaseModel, Field
+
+from flightdeck.models import (
+    Location,
+    Phase,
+    PhaseState,
+    Run,
+    RunPatch,
+    RunState,
+    utcnow,
+)
+
+
+class ProgressReport(BaseModel):
+    run_id: str | None = Field(None, description="Exact run id, if the agent knows it")
+    cwd: str | None = Field(None, description="Working directory, used to find the run")
+    harness: str | None = None
+    title: str | None = None
+    state: RunState | None = None
+    message: str | None = None
+    phases: list[str] | None = Field(None, description="The full plan, in order")
+    phase: str | None = Field(None, description="The phase now in progress")
+    complete_phase: str | None = None
+    failed_phase: str | None = None
+    eta_minutes: float | None = Field(None, ge=0)
+    eta: datetime | None = None
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60] or "phase"
+
+
+def _find(phases: list[Phase], key: str) -> int | None:
+    for i, p in enumerate(phases):
+        if key in (p.id, p.name):
+            return i
+    slug = _slug(key)
+    for i, p in enumerate(phases):
+        if p.id == slug:
+            return i
+    return None
+
+
+def build_patch(report: ProgressReport, run: Run | None, *, source: str) -> RunPatch:
+    now = utcnow()
+    run_id = run.id if run else report.run_id or f"{source}:{_slug(report.cwd or 'agent')}"
+    phases = [p.model_copy() for p in run.phases] if run else []
+
+    if report.phases is not None:
+        previous = {p.name: p for p in phases}
+        phases = [previous.get(name) or Phase(id=_slug(name), name=name)
+                  for name in report.phases]
+
+    if report.phase:
+        idx = _find(phases, report.phase)
+        if idx is None:
+            phases.append(Phase(id=_slug(report.phase), name=report.phase))
+            idx = len(phases) - 1
+        for i, p in enumerate(phases):
+            if i < idx and p.state != PhaseState.done:
+                p.state, p.finished_at = PhaseState.done, p.finished_at or now
+            elif i == idx and p.state != PhaseState.active:
+                p.state, p.started_at = PhaseState.active, p.started_at or now
+
+    for key, state in ((report.complete_phase, PhaseState.done),
+                       (report.failed_phase, PhaseState.failed)):
+        if key and (idx := _find(phases, key)) is not None:
+            phases[idx].state = state
+            phases[idx].finished_at = now
+            phases[idx].started_at = phases[idx].started_at or now
+
+    fields: dict = {"id": run_id, "updated_at": now}
+    if run is None:
+        fields |= {"source": source, "location": Location.local, "cwd": report.cwd,
+                   "state": RunState.working}
+    if phases or report.phases is not None:
+        fields["phases"] = phases
+    if report.eta is not None:
+        fields["eta"] = report.eta
+    elif report.eta_minutes is not None:
+        fields["eta"] = now + timedelta(minutes=report.eta_minutes)
+    for name in ("harness", "title", "message", "state"):
+        if (value := getattr(report, name)) is not None:
+            fields[name] = value
+    if report.failed_phase and report.state is None:
+        fields["state"] = RunState.failed
+    return RunPatch(**fields)
