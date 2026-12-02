@@ -54,6 +54,18 @@ export interface DialogPrompt {
   created_at: string;
   answer: string | null;
   answered_at: string | null;
+  dismissed_at: string | null;
+  dismissed_reason: string | null;
+}
+
+export interface SubagentRun {
+  id: string;
+  agent_type: string;
+  description: string | null;
+  state: "running" | "done" | "failed";
+  started_at: string;
+  finished_at: string | null;
+  duration_seconds: number | null;
 }
 
 export interface RunPanel {
@@ -62,6 +74,7 @@ export interface RunPanel {
   checklist: ChecklistItem[];
   charts: PanelChart[];
   artifacts: ArtifactRef[];
+  subagents: SubagentRun[];
   dialog: DialogPrompt | null;
 }
 
@@ -83,6 +96,7 @@ export interface Phase {
   state: PhaseState;
   started_at: string | null;
   finished_at: string | null;
+  duration_seconds: number | null;
 }
 
 export interface ModelUse {
@@ -128,6 +142,8 @@ export interface RunView {
   subtasks_done: number;
   subtasks_total: number;
   has_open_dialog: boolean;
+  active_subagents: number;
+  completed_subagents: number;
 }
 
 export interface EventItem {

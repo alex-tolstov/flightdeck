@@ -1182,3 +1182,91 @@ button:focus-visible {
     font-size: 14px;
   }
 }
+
+
+/* Iteration 4: 3-tier progress hierarchy, subagents, expired dialog */
+.chip-subagent {
+  border-color: #214E61;
+  color: var(--working);
+  background: #0E171D;
+}
+
+.tier-box {
+  background: #0F1319;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.subtier-box {
+  margin-left: 10px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--working);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.phase-timing-row {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1.3fr) minmax(56px, 0.9fr) 56px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.phase-timing-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phase-timing-dur {
+  text-align: right;
+  font-size: 11px;
+}
+
+.subagent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.subagent-row-done {
+  color: var(--muted);
+}
+
+.subagent-desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.subagent-history summary,
+.expired-dialog summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--faint);
+  user-select: none;
+}
+
+.expired-dialog {
+  padding: 8px 11px;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px dashed var(--border);
+}

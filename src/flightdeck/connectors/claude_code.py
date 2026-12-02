@@ -49,6 +49,7 @@ from flightdeck.models import (
     PhaseState,
     RunPatch,
     RunState,
+    SubagentRun,
     Usage,
     utcnow,
 )
@@ -58,6 +59,7 @@ from flightdeck.providers import infer_provider
 HARNESS = "Claude Code"
 _SKIP_MODELS = {"<synthetic>", ""}
 _ARTIFACT_EXTS = {".html", ".htm", ".md", ".markdown"}
+_NOISY_TOOLS = {"Yield", "ToolSearch", "TodoWrite", "TaskCreate", "TaskUpdate"}
 
 
 def _slug(text: str) -> str:
@@ -106,9 +108,9 @@ class _Session:
     turns: int = 0
     tool_calls: int = 0
     tool_errors: int = 0
-    subagent_calls: int = 0
     phases: list[Phase] = field(default_factory=list)
     artifacts: dict[str, ArtifactRef] = field(default_factory=dict)
+    subagents: dict[str, SubagentRun] = field(default_factory=dict)
     models: dict[tuple[str, str], ModelUse] = field(default_factory=dict)
     seen_messages: set[str] = field(default_factory=set)
     hourly: dict[tuple[str, datetime], list[int]] = field(default_factory=dict)
@@ -198,8 +200,6 @@ class TranscriptParser:
         is_synthetic = isinstance(model, str) and model in _SKIP_MODELS
         s.last_kind = "assistant"
         s.last_stop_reason = message.get("stop_reason") or s.last_stop_reason
-        if entry.get("isSidechain"):
-            s.subagent_calls += 1
         for block in message.get("content") or []:
             if not isinstance(block, dict):
                 continue
@@ -215,9 +215,15 @@ class TranscriptParser:
                 summary = _summarize_tool(tool_name, tool_input)
                 s.log.append(f"→ {summary}")
                 s.tool_calls += 1
-                if not is_synthetic and not entry.get("isSidechain"):
+                if (
+                    not is_synthetic
+                    and not entry.get("isSidechain")
+                    and tool_name not in _NOISY_TOOLS
+                ):
                     s.last_message = summary
-                self._extract_tool_panel_data(s, tool_name, tool_input, ts)
+                self._extract_tool_panel_data(
+                    s, tool_name, tool_input, ts, tool_id=str(block.get("id") or "")
+                )
         s.log = s.log[-12:]
 
         usage = message.get("usage")
@@ -257,11 +263,29 @@ class TranscriptParser:
 
     @staticmethod
     def _extract_tool_panel_data(
-        s: _Session, tool_name: str, tool_input: Any, ts: datetime | None
+        s: _Session,
+        tool_name: str,
+        tool_input: Any,
+        ts: datetime | None,
+        *,
+        tool_id: str = "",
     ) -> None:
         if not isinstance(tool_input, dict):
             return
         now = ts or utcnow()
+        if tool_name in ("Agent", "Task"):
+            sid = tool_id or f"sub-{len(s.subagents) + 1}"
+            atype = str(tool_input.get("subagent_type") or tool_input.get("type") or "subagent")
+            desc = tool_input.get("description") or tool_input.get("prompt")
+            s.subagents[sid] = SubagentRun(
+                id=sid,
+                agent_type=atype,
+                description=_first_line(str(desc), 90) if isinstance(desc, str) and desc else None,
+                state="done",
+                started_at=now,
+                finished_at=now,
+            )
+            return
         if tool_name == "TodoWrite" and isinstance(tool_input.get("todos"), list):
             status_map = {
                 "in_progress": PhaseState.active,
@@ -349,6 +373,7 @@ class ClaudeCodeConnector(Connector):
         self.active_window = timedelta(seconds=float(self.option("active_seconds", 90)))
         self.idle_window = timedelta(hours=float(self.option("idle_hours", 6)))
         self.emit_usage = bool(self.option("emit_usage", True))
+        self.estimate_cost = bool(self.option("estimate_cost", False))
         self.host = self.option("host") or socket.gethostname()
         self.parser = TranscriptParser(self.option("model_providers"))
         self._cursors: dict[Path, _FileCursor] = {}
@@ -423,7 +448,7 @@ class ClaudeCodeConnector(Connector):
                 "cwd": s.cwd,
                 "branch": s.branch,
                 "models": models,
-                "cost_usd": estimate_models_cost_usd(models),
+                "cost_usd": estimate_models_cost_usd(models) if self.estimate_cost else None,
                 "log_tail": s.log[-8:],
                 "updated_at": s.last_ts or now,
             }
@@ -458,12 +483,16 @@ class ClaudeCodeConnector(Connector):
                     model=model, bucket_start=hour, bucket_width="1h", source=self.name,
                     input_tokens=inp, output_tokens=out, cache_read_tokens=cr,
                     cache_write_tokens=cw, requests=req,
-                    cost_usd=estimate_tokens_cost_usd(
-                        model,
-                        input_tokens=inp,
-                        output_tokens=out,
-                        cache_read_tokens=cr,
-                        cache_write_tokens=cw,
+                    cost_usd=(
+                        estimate_tokens_cost_usd(
+                            model,
+                            input_tokens=inp,
+                            output_tokens=out,
+                            cache_read_tokens=cr,
+                            cache_write_tokens=cw,
+                        )
+                        if self.estimate_cost
+                        else None
                     )))
         return batch
 
@@ -474,8 +503,6 @@ class ClaudeCodeConnector(Connector):
             metrics.append(PanelMetric(label="Turns", value=str(s.turns)))
         if s.tool_calls:
             metrics.append(PanelMetric(label="Tools", value=str(s.tool_calls)))
-        if s.subagent_calls:
-            metrics.append(PanelMetric(label="Subagents", value=str(s.subagent_calls)))
         if s.tool_errors:
             metrics.append(
                 PanelMetric(label="Tool errors", value=str(s.tool_errors), tone=PanelTone.caution)
@@ -492,7 +519,14 @@ class ClaudeCodeConnector(Connector):
                 for p in s.phases
             ]
         if s.artifacts:
-            fields["artifact_ops"] = list(s.artifacts.values())
+            # Cap passive auto-detected artifacts to the 8 most recent (prioritizing HTML).
+            arts = list(s.artifacts.values())
+            htmls = [a for a in arts if a.target.lower().endswith((".html", ".htm"))]
+            others = [a for a in arts if a not in htmls]
+            picked = (htmls[-4:] + others[-8:])[-8:]
+            fields["artifact_ops"] = picked
+        if s.subagents:
+            fields["subagent_ops"] = list(s.subagents.values())[-12:]
 
         by_hour: dict[datetime, int] = defaultdict(int)
         for (_, hour), nums in s.hourly.items():
@@ -582,19 +616,48 @@ class ClaudeCodeConnector(Connector):
                     patch["message"] = _first_line(payload["prompt"])
             case "PreToolUse":
                 patch["state"] = RunState.working
-                patch["message"] = _summarize_tool(tool, tool_input)
+                if tool not in _NOISY_TOOLS:
+                    patch["message"] = _summarize_tool(tool, tool_input)
                 ops = self._phase_ops_from_tool(tool, tool_input)
                 if isinstance(ops, list):
                     patch["phase_ops"] = ops
                 elif ops is not None:
                     patch["phases"] = ops.phases
-            case "PostToolUse" | "PostToolBatch" | "SubagentStart" | "PreCompact" | "PostCompact":
+            case "PostToolUse" | "PostToolBatch" | "PreCompact" | "PostCompact":
                 patch["state"] = RunState.working
-                if event == "SubagentStart":
-                    note(f"Subagent {payload.get('agent_type') or ''} started".replace("  ", " "))
+            case "SubagentStart":
+                patch["state"] = RunState.working
+                atype = str(payload.get("agent_type") or "subagent")
+                aid = str(payload.get("agent_id") or f"{atype}-{int(now.timestamp())}")
+                desc = payload.get("description") or payload.get("prompt")
+                patch["panel"] = PanelPatch(
+                    subagent_ops=[
+                        SubagentRun(
+                            id=aid,
+                            agent_type=atype,
+                            description=_first_line(str(desc), 90)
+                            if isinstance(desc, str) and desc
+                            else None,
+                            state="running",
+                            started_at=now,
+                        )
+                    ]
+                )
+                note(f"Subagent {atype} started")
             case "SubagentStop":
-                note(f"Subagent {payload.get('agent_type') or ''} finished".replace("  ", " "),
-                     EventLevel.success)
+                atype = str(payload.get("agent_type") or "subagent")
+                aid = str(payload.get("agent_id") or atype)
+                patch["panel"] = PanelPatch(
+                    subagent_ops=[
+                        SubagentRun(
+                            id=aid,
+                            agent_type=atype,
+                            state="done",
+                            finished_at=now,
+                        )
+                    ]
+                )
+                note(f"Subagent {atype} finished", EventLevel.success)
             case "PermissionRequest":
                 patch["state"] = RunState.waiting
                 patch["message"] = f"Allow {_summarize_tool(tool, tool_input)}?"

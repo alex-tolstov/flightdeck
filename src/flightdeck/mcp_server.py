@@ -25,11 +25,12 @@ from flightdeck.artifacts import format_directives_for_agent
 from flightdeck.models import Directive
 
 INSTRUCTIONS = (
-    "Flightdeck shows the user a live dashboard of agent sessions. When you start "
-    "a multi-step task, call report_progress with your plan as `phases` and "
-    "subtasks as `checklist`. Call it again whenever you move to the next phase "
-    "(`phase`), finish one (`complete_phase`), produce key metrics (`metrics`) or "
-    "artifacts (`artifacts`), or can estimate `eta_minutes`. Use `ask_human` for "
+    "Flightdeck shows the user a live dashboard of agent sessions. Keep progress "
+    "clearly split into two levels: `phases` = top-level Mission Phases for the "
+    "overall task (send once at start, then call `phase` when entering each phase "
+    "and `complete_phase` when done so Flightdeck records exact time spent per "
+    "phase); `checklist` = Current Phase Steps (subtasks inside the active phase). "
+    "Also report key `metrics`, `artifacts`, and `eta_minutes`. Use `ask_human` for "
     "simple confirm/choice/short-text questions that the user can answer directly "
     "from their dashboard or phone. Never fail a task if the dashboard is offline."
 )
@@ -202,6 +203,12 @@ def build_server() -> Any:
                 )
                 wait_resp.raise_for_status()
                 data = wait_resp.json()
+                if not data.get("answered"):
+                    await client.post(
+                        f"{url}/api/runs/{run_id}/dialogs/dismiss",
+                        json={"reason": "timeout", "dialog_id": dialog_id},
+                        headers=headers,
+                    )
         except httpx.HTTPError as exc:
             return f"Dashboard unavailable ({exc}); ask the user directly in chat."
 

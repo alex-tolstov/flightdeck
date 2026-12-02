@@ -79,7 +79,7 @@ async def test_codex_transcript_and_hooks(tmp_path: Path) -> None:
     assert run.models[0].input_tokens == 1500
     assert run.models[0].cache_read_tokens == 500
     assert run.models[0].output_tokens == 400
-    assert run.cost_usd is not None and run.cost_usd > 0
+    assert run.cost_usd is None
     assert len(batch.usage) == 1 and batch.usage[0].provider == "openai"
     assert "hooks" in codex_hooks()
 
@@ -129,7 +129,7 @@ async def test_gemini_cli_transcript_usage_and_hooks(tmp_path: Path) -> None:
     assert run.message == "Auth middleware looks clean."
     assert run.models[0].provider == "google"
     assert run.models[0].output_tokens == 1500
-    assert run.cost_usd is not None and run.cost_usd > 0
+    assert run.cost_usd is None
     assert len(batch.usage) == 1 and batch.usage[0].provider == "google"
     assert "hooks" in gemini_hooks()
 

@@ -339,6 +339,41 @@ class Hub:
         assert updated is not None
         return updated
 
+    async def dismiss_dialog(
+        self,
+        run_id: str,
+        *,
+        reason: str = "user_dismissed",
+        dialog_id: str | None = None,
+    ) -> Run:
+        run = await self.store.get_run(run_id)
+        if run is None:
+            raise KeyError(run_id)
+        now = utcnow()
+        resolved_dialog_id = dialog_id
+        panel_patch: PanelPatch | None = None
+        if run.panel and run.panel.dialog and run.panel.dialog.answered_at is None:
+            cur_dialog = run.panel.dialog
+            if resolved_dialog_id is None or cur_dialog.id == resolved_dialog_id:
+                resolved_dialog_id = cur_dialog.id
+                dismissed = cur_dialog.model_copy(
+                    update={"dismissed_at": now, "dismissed_reason": reason}
+                )
+                panel_patch = PanelPatch(dialog=dismissed)
+        patch_fields: dict[str, Any] = {"id": run_id, "updated_at": now}
+        if run.state == RunState.waiting:
+            patch_fields["state"] = RunState.working
+        if panel_patch is not None:
+            patch_fields["panel"] = panel_patch
+        await self.ingest(IngestBatch(runs=[RunPatch(**patch_fields)]), origin="ui")
+        if resolved_dialog_id:
+            waiter = self._dialog_waiters.get((run_id, resolved_dialog_id))
+            if waiter:
+                waiter.set()
+        updated = await self.store.get_run(run_id)
+        assert updated is not None
+        return updated
+
     async def wait_for_dialog_reply(
         self,
         run_id: str,

@@ -4,6 +4,7 @@ import {
   formatDurationMs,
   formatEta,
   formatTokens,
+  phaseDurationMs,
   providerColor,
   runDisplayName,
 } from "../format";
@@ -24,13 +25,16 @@ export function AgentCard({ run, selected, nowMs, onSelect }: AgentCardProps) {
   );
 
   const activePhaseIdx = run.phases.findIndex((p) => p.state !== "done");
-  const curIdx = activePhaseIdx === -1 ? run.phases.length - 1 : activePhaseIdx;
+  const activePhase =
+    activePhaseIdx === -1 ? run.phases[run.phases.length - 1] ?? null : run.phases[activePhaseIdx];
+  const activePhaseDur = activePhase ? phaseDurationMs(activePhase, nowMs) : 0;
+
   const phaseSummary =
     run.phases.length > 0
-      ? `phase ${activePhaseIdx === -1 ? run.phases_done : curIdx + 1}/${run.phases.length}${
+      ? `phase ${activePhaseIdx === -1 ? run.phases_done : activePhaseIdx + 1}/${run.phases.length}${
           run.current_phase_name ? ` · ${run.current_phase_name}` : ""
-        }`
-      : "no phases";
+        }${activePhaseDur > 0 ? ` (${formatDurationMs(activePhaseDur)})` : ""}`
+      : "no mission phases";
 
   const artifactCount = run.panel?.artifacts?.length ?? 0;
 
@@ -52,6 +56,11 @@ export function AgentCard({ run, selected, nowMs, onSelect }: AgentCardProps) {
         <span className="dot" style={{ background: st.dot }} />
         <span className="agent-name mono">{runDisplayName(run)}</span>
         {run.harness ? <span className="chip">{run.harness}</span> : null}
+        {run.active_subagents > 0 ? (
+          <span className="chip chip-subagent">
+            {run.active_subagents} {run.active_subagents === 1 ? "subagent" : "subagents"}
+          </span>
+        ) : null}
         {run.has_open_dialog ? (
           <span className="chip chip-dialog">reply needed</span>
         ) : null}
@@ -85,7 +94,7 @@ export function AgentCard({ run, selected, nowMs, onSelect }: AgentCardProps) {
         <div className="phase-meta mono">
           <span>
             {phaseSummary}
-            {run.subtasks_total > 0 ? ` · ${run.subtasks_done}/${run.subtasks_total} subtasks` : ""}
+            {run.subtasks_total > 0 ? ` · ${run.subtasks_done}/${run.subtasks_total} steps` : ""}
             {artifactCount > 0 ? ` · ${artifactCount} ${artifactCount === 1 ? "file" : "files"}` : ""}
           </span>
           <span>

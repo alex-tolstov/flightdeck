@@ -83,7 +83,11 @@ def build_patch(report: ProgressReport, run: Run | None, *, source: str) -> RunP
             idx = len(phases) - 1
         for i, p in enumerate(phases):
             if i < idx and p.state != PhaseState.done:
-                p.state, p.finished_at = PhaseState.done, p.finished_at or now
+                p.state = PhaseState.done
+                p.finished_at = p.finished_at or now
+                if p.started_at and p.duration_seconds is None:
+                    elapsed = (p.finished_at - p.started_at).total_seconds()
+                    p.duration_seconds = max(0.0, round(elapsed, 1))
             elif i == idx and p.state != PhaseState.active:
                 p.state, p.started_at = PhaseState.active, p.started_at or now
 
@@ -93,6 +97,9 @@ def build_patch(report: ProgressReport, run: Run | None, *, source: str) -> RunP
             phases[idx].state = state
             phases[idx].finished_at = now
             phases[idx].started_at = phases[idx].started_at or now
+            phases[idx].duration_seconds = max(
+                0.0, round((now - phases[idx].started_at).total_seconds(), 1)
+            )
 
     fields: dict = {"id": run_id, "updated_at": now}
     if run is None:
@@ -114,6 +121,7 @@ def build_patch(report: ProgressReport, run: Run | None, *, source: str) -> RunP
             and "dialog" in report.panel.model_fields_set
             and report.panel.dialog is not None
             and report.panel.dialog.answered_at is None
+            and report.panel.dialog.dismissed_at is None
         ):
             fields["state"] = RunState.waiting
             if "message" not in fields:

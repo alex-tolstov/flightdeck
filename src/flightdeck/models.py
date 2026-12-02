@@ -57,6 +57,7 @@ class Phase(BaseModel):
     state: PhaseState = PhaseState.todo
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    duration_seconds: float | None = None
 
 
 class ModelUse(BaseModel):
@@ -132,6 +133,18 @@ class DialogPrompt(BaseModel):
     created_at: datetime = Field(default_factory=utcnow)
     answer: str | None = None
     answered_at: datetime | None = None
+    dismissed_at: datetime | None = None
+    dismissed_reason: str | None = None
+
+
+class SubagentRun(BaseModel):
+    id: str
+    agent_type: str = "subagent"
+    description: str | None = None
+    state: Literal["running", "done", "failed"] = "running"
+    started_at: datetime = Field(default_factory=utcnow)
+    finished_at: datetime | None = None
+    duration_seconds: float | None = None
 
 
 class RunPanel(BaseModel):
@@ -140,6 +153,7 @@ class RunPanel(BaseModel):
     checklist: list[ChecklistItem] = Field(default_factory=list)
     charts: list[PanelChart] = Field(default_factory=list)
     artifacts: list[ArtifactRef] = Field(default_factory=list)
+    subagents: list[SubagentRun] = Field(default_factory=list)
     dialog: DialogPrompt | None = None
 
 
@@ -154,6 +168,8 @@ class PanelPatch(BaseModel):
     charts: list[PanelChart] | None = None
     artifacts: list[ArtifactRef] | None = None
     artifact_ops: list[ArtifactRef] | None = None
+    subagents: list[SubagentRun] | None = None
+    subagent_ops: list[SubagentRun] | None = None
     dialog: DialogPrompt | None = None
 
 

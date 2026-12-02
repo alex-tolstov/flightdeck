@@ -43,7 +43,26 @@ class RunView(Run):
     @computed_field
     @property
     def has_open_dialog(self) -> bool:
-        return bool(self.panel and self.panel.dialog and self.panel.dialog.answered_at is None)
+        return bool(
+            self.panel
+            and self.panel.dialog
+            and self.panel.dialog.answered_at is None
+            and self.panel.dialog.dismissed_at is None
+        )
+
+    @computed_field
+    @property
+    def active_subagents(self) -> int:
+        if not self.panel:
+            return 0
+        return sum(1 for s in self.panel.subagents if s.state == "running")
+
+    @computed_field
+    @property
+    def completed_subagents(self) -> int:
+        if not self.panel:
+            return 0
+        return sum(1 for s in self.panel.subagents if s.state != "running")
 
     @computed_field
     @property

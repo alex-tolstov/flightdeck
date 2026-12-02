@@ -44,6 +44,7 @@ export function App() {
     loadDirectives,
     requestStatus,
     replyToRun,
+    dismissDialog,
     sendNote,
   } = useFlightdeck();
 
@@ -375,6 +376,7 @@ export function App() {
           onClose={() => setSelectedId(null)}
           onRequestStatus={requestStatus}
           onReply={replyToRun}
+          onDismissDialog={dismissDialog}
           onSendNote={sendNote}
         />
       ) : null}

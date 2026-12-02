@@ -16,7 +16,7 @@ import {
   providerLabel,
   runDisplayName,
 } from "../format";
-import type { ArtifactRef, DirectiveItem, PanelChart, RunView } from "../types";
+import type { ArtifactRef, DirectiveItem, PanelChart, RunView, SubagentRun } from "../types";
 
 interface AgentPanelDrawerProps {
   run: RunView;
@@ -25,12 +25,27 @@ interface AgentPanelDrawerProps {
   onClose: () => void;
   onRequestStatus: (runId: string) => Promise<boolean>;
   onReply: (runId: string, text: string, dialogId?: string | null) => Promise<boolean>;
+  onDismissDialog: (runId: string, dialogId?: string | null) => Promise<boolean>;
   onSendNote: (runId: string, text: string) => Promise<boolean>;
 }
 
 function artifactHref(runId: string, art: ArtifactRef): string {
   if (art.kind === "url") return art.target;
   return `/api/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(art.id)}`;
+}
+
+function subagentDuration(sub: SubagentRun, nowMs: number): string {
+  if (typeof sub.duration_seconds === "number" && Number.isFinite(sub.duration_seconds)) {
+    return formatDurationMs(sub.duration_seconds * 1000);
+  }
+  const start = Date.parse(sub.started_at);
+  const end = sub.finished_at
+    ? Date.parse(sub.finished_at)
+    : sub.state === "running"
+      ? nowMs
+      : start;
+  const diff = Math.max(0, end - start);
+  return sub.state === "running" ? `${formatDurationMs(diff)} …` : formatDurationMs(diff);
 }
 
 function MiniChart({ chart }: { chart: PanelChart }) {
@@ -113,10 +128,12 @@ export function AgentPanelDrawer({
   onClose,
   onRequestStatus,
   onReply,
+  onDismissDialog,
   onSendNote,
 }: AgentPanelDrawerProps) {
   const [replyText, setReplyText] = useState("");
   const [noteText, setNoteText] = useState("");
+  const [showAllArtifacts, setShowAllArtifacts] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => {
@@ -130,6 +147,7 @@ export function AgentPanelDrawer({
   useEffect(() => {
     setReplyText("");
     setNoteText("");
+    setShowAllArtifacts(false);
   }, [run.id]);
 
   const st = STATE_META[run.state] ?? STATE_META.working;
@@ -140,10 +158,15 @@ export function AgentPanelDrawer({
     (run.ended_at ? Date.parse(run.ended_at) : nowMs) - Date.parse(run.started_at),
   );
 
-  const phaseDurations = run.phases
-    .map((p) => ({ phase: p, ms: phaseDurationMs(p, nowMs) }))
-    .filter((x) => x.ms > 0);
-  const maxPhaseMs = Math.max(1, ...phaseDurations.map((x) => x.ms));
+  const phaseMsList = run.phases.map((p) => phaseDurationMs(p, nowMs));
+  const maxPhaseMs = Math.max(1, ...phaseMsList);
+
+  const subagents = panel?.subagents ?? [];
+  const runningSubagents = subagents.filter((s) => s.state === "running");
+  const finishedSubagents = subagents.filter((s) => s.state !== "running").reverse();
+
+  const artifacts = panel?.artifacts ?? [];
+  const visibleArtifacts = showAllArtifacts ? artifacts : artifacts.slice(0, 6);
 
   const totalIn = run.models.reduce((s, m) => s + m.input_tokens, 0);
   const totalCache = run.models.reduce(
@@ -179,6 +202,12 @@ export function AgentPanelDrawer({
     setBusy(null);
   };
 
+  const handleDismiss = async () => {
+    setBusy("dismiss");
+    await onDismissDialog(run.id, dialog?.id ?? null);
+    setBusy(null);
+  };
+
   const handleSubmitNote = async () => {
     if (!noteText.trim()) return;
     setBusy("note");
@@ -186,6 +215,9 @@ export function AgentPanelDrawer({
     if (ok) setNoteText("");
     setBusy(null);
   };
+
+  const isDialogOpen = Boolean(dialog && !dialog.answered_at && !dialog.dismissed_at);
+  const isDialogExpired = Boolean(dialog && !dialog.answered_at && dialog.dismissed_at);
 
   return (
     <div className="drawer-backdrop" onClick={onClose} role="presentation">
@@ -258,96 +290,279 @@ export function AgentPanelDrawer({
             </div>
           ) : null}
 
-          {dialog ? (
-            <section
-              className={`dialog-card ${dialog.answered_at ? "dialog-card-done" : "dialog-card-open"}`}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span
-                  className="label"
-                  style={{ color: dialog.answered_at ? "var(--done-text)" : "var(--waiting-text)" }}
-                >
-                  {dialog.answered_at ? "Dialog answered" : "Waiting for your response"}
+          {/* Dialog states: Open -> Answered -> Auto-expired (dim collapsed note per Q2) */}
+          {isDialogOpen && dialog ? (
+            <section className="dialog-card dialog-card-open">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <span className="label" style={{ color: "var(--waiting-text)" }}>
+                  Waiting for your response
                 </span>
-                <span className="chip">{dialog.kind}</span>
+                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <span className="chip">{dialog.kind}</span>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ minHeight: 24, padding: "2px 8px", fontSize: 11 }}
+                    disabled={busy === "dismiss"}
+                    onClick={() => void handleDismiss()}
+                    title="Dismiss this question if the agent already proceeded"
+                  >
+                    Dismiss
+                  </button>
+                </div>
               </div>
               <div style={{ fontSize: 14, color: "var(--text)" }}>{dialog.prompt}</div>
-
-              {dialog.answered_at ? (
-                <div className="mono" style={{ fontSize: 12, color: "var(--done-text)" }}>
-                  ✓ Sent: {dialog.answer}
-                </div>
-              ) : (
-                <>
-                  {dialog.options.length > 0 ? (
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                      {dialog.options.map((opt) => (
-                        <button
-                          key={opt}
-                          type="button"
-                          className="btn btn-amber"
-                          disabled={busy === "reply"}
-                          onClick={() => void handleSubmitReply(opt)}
-                        >
-                          {opt}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                  <form
-                    className="inline-form"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void handleSubmitReply(replyText);
-                    }}
-                  >
-                    <input
-                      className="text-input"
-                      placeholder={dialog.placeholder ?? "Type a short reply…"}
-                      value={replyText}
-                      onChange={(e) => setReplyText(e.target.value)}
-                    />
+              {dialog.options.length > 0 ? (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                  {dialog.options.map((opt) => (
                     <button
-                      type="submit"
+                      key={opt}
+                      type="button"
                       className="btn btn-amber"
-                      disabled={busy === "reply" || !replyText.trim()}
+                      disabled={busy === "reply"}
+                      onClick={() => void handleSubmitReply(opt)}
                     >
-                      Send
+                      {opt}
                     </button>
-                  </form>
+                  ))}
+                </div>
+              ) : null}
+              <form
+                className="inline-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSubmitReply(replyText);
+                }}
+              >
+                <input
+                  className="text-input"
+                  placeholder={dialog.placeholder ?? "Type a short reply…"}
+                  value={replyText}
+                  onChange={(e) => setReplyText(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="btn btn-amber"
+                  disabled={busy === "reply" || !replyText.trim()}
+                >
+                  Send
+                </button>
+              </form>
+            </section>
+          ) : dialog && dialog.answered_at ? (
+            <section className="dialog-card dialog-card-done">
+              <div className="label" style={{ color: "var(--done-text)" }}>
+                Dialog answered
+              </div>
+              <div style={{ fontSize: 13, color: "var(--muted)" }}>{dialog.prompt}</div>
+              <div className="mono" style={{ fontSize: 12, color: "var(--done-text)" }}>
+                ✓ Sent: {dialog.answer}
+              </div>
+            </section>
+          ) : isDialogExpired && dialog ? (
+            <details className="expired-dialog">
+              <summary className="mono">
+                Expired question (
+                {dialog.dismissed_reason === "timeout"
+                  ? "timed out"
+                  : dialog.dismissed_reason === "user_dismissed"
+                    ? "dismissed"
+                    : "agent resumed on its own"}
+                )
+              </summary>
+              <div style={{ marginTop: 6, color: "var(--faint)", fontSize: 12 }}>
+                {dialog.prompt}
+              </div>
+            </details>
+          ) : null}
+
+          {/* 1 · MISSION PHASES + 2 · CURRENT PHASE STEPS (2-Tier Hierarchy) */}
+          {run.phases.length > 0 || (panel?.checklist && panel.checklist.length > 0) ? (
+            <section className="tier-box">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <span className="label">
+                  1 · Mission phases ({run.phases_done}/{run.phases.length} done)
+                </span>
+                <span className="mono" style={{ fontSize: 11, color: "var(--faint)" }}>
+                  time spent per phase
+                </span>
+              </div>
+
+              {run.phases.length > 0 ? (
+                <>
+                  <div className="phase-bar">
+                    {run.phases.map((p) => (
+                      <div
+                        key={p.id}
+                        className="phase-seg"
+                        style={{ background: PHASE_META[p.state]?.color ?? "#1F2630" }}
+                        title={`${p.name} (${PHASE_META[p.state]?.label ?? p.state})`}
+                      />
+                    ))}
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    {run.phases.map((p, idx) => {
+                      const pm = PHASE_META[p.state] ?? PHASE_META.todo;
+                      const ms = phaseMsList[idx] ?? 0;
+                      const pct = ms > 0 ? Math.max(5, Math.round((ms / maxPhaseMs) * 100)) : 0;
+                      const icon =
+                        p.state === "done"
+                          ? "✓"
+                          : p.state === "active"
+                            ? "▸"
+                            : p.state === "waiting"
+                              ? "◷"
+                              : p.state === "failed"
+                                ? "✗"
+                                : "○";
+                      return (
+                        <div key={p.id} className="phase-timing-row mono">
+                          <span style={{ color: pm.labelColor, width: 14 }}>{icon}</span>
+                          <span
+                            className="phase-timing-name"
+                            style={{
+                              color: p.state === "active" ? "var(--text)" : pm.textColor,
+                              fontWeight: p.state === "active" ? 600 : 400,
+                            }}
+                            title={p.name}
+                          >
+                            {idx + 1}. {p.name}
+                          </span>
+                          <div className="drawer-bar-track">
+                            {pct > 0 ? (
+                              <div
+                                className="drawer-bar-fill"
+                                style={{ width: `${pct}%`, background: pm.color }}
+                              />
+                            ) : null}
+                          </div>
+                          <span
+                            className="phase-timing-dur"
+                            style={{
+                              color:
+                                p.state === "active"
+                                  ? "var(--working)"
+                                  : p.state === "done" && ms > 0
+                                    ? "var(--done-text)"
+                                    : "var(--faint)",
+                            }}
+                          >
+                            {formatPhaseDuration(p, nowMs) || "—"}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </>
+              ) : (
+                <div className="hint mono">No top-level mission phases reported yet.</div>
               )}
+
+              {/* Tier 2 nested right inside Mission Phases */}
+              {panel?.checklist && panel.checklist.length > 0 ? (
+                <div className="subtier-box">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <span className="label" style={{ color: "var(--working)" }}>
+                      2 · Current phase steps
+                      {run.current_phase_name ? ` · ${run.current_phase_name}` : ""}
+                    </span>
+                    <span className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
+                      {run.subtasks_done}/{run.subtasks_total} done
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                    {panel.checklist.map((item) => (
+                      <div key={item.id} className="checklist-row">
+                        <span
+                          className="mono"
+                          style={{ color: item.done ? "var(--done)" : "var(--working)" }}
+                        >
+                          {item.done ? "✓" : "○"}
+                        </span>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ color: item.done ? "var(--muted)" : "var(--text)" }}>
+                            {item.text}
+                          </div>
+                          {item.detail ? (
+                            <div className="mono" style={{ fontSize: 11, color: "var(--faint)" }}>
+                              {item.detail}
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {/* 3 · ORCHESTRATOR SUBAGENTS */}
+          {subagents.length > 0 ? (
+            <section className="tier-box">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <span className="label">
+                  3 · Subagents ({runningSubagents.length} running · {finishedSubagents.length} done)
+                </span>
+                {runningSubagents.length > 0 ? (
+                  <span className="chip chip-subagent">active</span>
+                ) : null}
+              </div>
+
+              {runningSubagents.map((sub) => (
+                <div key={sub.id} className="subagent-row mono">
+                  <span className="dot" style={{ background: "var(--working)" }} />
+                  <strong>{sub.agent_type}</strong>
+                  <span className="subagent-desc" title={sub.description ?? undefined}>
+                    {sub.description ?? "running"}
+                  </span>
+                  <span style={{ color: "var(--working)", flex: "none" }}>
+                    {subagentDuration(sub, nowMs)}
+                  </span>
+                </div>
+              ))}
+
+              {finishedSubagents.length > 0 ? (
+                <details className="subagent-history" open={runningSubagents.length === 0}>
+                  <summary className="mono">
+                    Completed subagents ({finishedSubagents.length})
+                  </summary>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 6 }}>
+                    {finishedSubagents.slice(0, 10).map((sub) => (
+                      <div key={sub.id} className="subagent-row subagent-row-done mono">
+                        <span
+                          className="dot"
+                          style={{
+                            background: sub.state === "failed" ? "var(--failed)" : "var(--done)",
+                          }}
+                        />
+                        <span>{sub.agent_type}</span>
+                        <span className="subagent-desc" title={sub.description ?? undefined}>
+                          {sub.description ?? sub.state}
+                        </span>
+                        <span style={{ color: "var(--faint)", flex: "none" }}>
+                          {subagentDuration(sub, nowMs)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              ) : null}
             </section>
           ) : null}
 
           {panel?.summary ? (
             <section className="drawer-section">
-              <div className="label">Summary</div>
+              <div className="label">Latest summary</div>
               <div className="summary-box">{panel.summary}</div>
             </section>
           ) : null}
 
-          {(panel?.metrics && panel.metrics.length > 0) || run.subtasks_total > 0 ? (
+          {panel?.metrics && panel.metrics.length > 0 ? (
             <section className="drawer-section">
               <div className="label">Metrics</div>
               <div className="drawer-metrics mono">
-                {run.subtasks_total > 0 ? (
-                  <div className="drawer-metric">
-                    <div className="drawer-metric-k">Subtasks</div>
-                    <div
-                      className="drawer-metric-v"
-                      style={{
-                        color:
-                          run.subtasks_done === run.subtasks_total
-                            ? "var(--done-text)"
-                            : "var(--text)",
-                      }}
-                    >
-                      {run.subtasks_done}/{run.subtasks_total}
-                    </div>
-                  </div>
-                ) : null}
-                {(panel?.metrics ?? []).map((m, i) => (
+                {panel.metrics.map((m, i) => (
                   <div key={`${m.label}-${i}`} className="drawer-metric" title={m.hint ?? undefined}>
                     <div className="drawer-metric-k">{m.label}</div>
                     <div className="drawer-metric-v" style={{ color: TONE_COLORS[m.tone] }}>
@@ -359,11 +574,23 @@ export function AgentPanelDrawer({
             </section>
           ) : null}
 
-          {panel?.artifacts && panel.artifacts.length > 0 ? (
+          {artifacts.length > 0 ? (
             <section className="drawer-section">
-              <div className="label">Artifacts &amp; links (new tab)</div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div className="label">Artifacts &amp; links ({artifacts.length})</div>
+                {artifacts.length > 6 ? (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ minHeight: 24, padding: "2px 8px", fontSize: 11 }}
+                    onClick={() => setShowAllArtifacts((v) => !v)}
+                  >
+                    {showAllArtifacts ? "Show top 6" : `Show all (${artifacts.length})`}
+                  </button>
+                ) : null}
+              </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                {panel.artifacts.map((art) => (
+                {visibleArtifacts.map((art) => (
                   <a
                     key={art.id}
                     href={artifactHref(run.id, art)}
@@ -378,104 +605,10 @@ export function AgentPanelDrawer({
             </section>
           ) : null}
 
-          {panel?.checklist && panel.checklist.length > 0 ? (
+          {run.tokens > 0 || (panel?.charts?.length ?? 0) > 0 ? (
             <section className="drawer-section">
-              <div className="label">
-                Subtasks ({run.subtasks_done}/{run.subtasks_total})
-              </div>
-              <div className="checklist">
-                {panel.checklist.map((item) => (
-                  <div key={item.id} className="checklist-row">
-                    <span
-                      className="mono"
-                      style={{ color: item.done ? "var(--done)" : "var(--working)" }}
-                    >
-                      {item.done ? "✓" : "○"}
-                    </span>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ color: item.done ? "var(--muted)" : "var(--text)" }}>
-                        {item.text}
-                      </div>
-                      {item.detail ? (
-                        <div className="mono" style={{ fontSize: 11, color: "var(--faint)" }}>
-                          {item.detail}
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ) : null}
-
-          {run.phases.length > 0 ? (
-            <section className="drawer-section">
-              <div className="label">
-                Phases ({run.phases_done}/{run.phases.length})
-              </div>
-              <div className="phase-bar">
-                {run.phases.map((p) => (
-                  <div
-                    key={p.id}
-                    className="phase-seg"
-                    style={{ background: PHASE_META[p.state]?.color ?? "#1F2630" }}
-                    title={`${p.name} (${PHASE_META[p.state]?.label ?? p.state})`}
-                  />
-                ))}
-              </div>
-              <div className="detail-list">
-                {run.phases.map((p, idx) => {
-                  const pm = PHASE_META[p.state] ?? PHASE_META.todo;
-                  return (
-                    <div key={p.id} className="kv-row">
-                      <span className="phase-st" style={{ color: pm.labelColor }}>
-                        {pm.label}
-                      </span>
-                      <span style={{ flex: 1, color: pm.textColor }}>
-                        {idx + 1}. {p.name}
-                      </span>
-                      <span style={{ color: "var(--faint)" }}>
-                        {formatPhaseDuration(p, nowMs)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ) : null}
-
-          {phaseDurations.length > 0 || run.tokens > 0 || (panel?.charts?.length ?? 0) > 0 ? (
-            <section className="drawer-section">
-              <div className="label">Graphs</div>
+              <div className="label">Token &amp; activity graphs</div>
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                {phaseDurations.length > 0 ? (
-                  <div className="drawer-chart-card">
-                    <div className="drawer-chart-head mono">
-                      <span>Phase durations</span>
-                      <span>{formatDurationMs(elapsedMs)} total</span>
-                    </div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                      {phaseDurations.map(({ phase, ms }) => (
-                        <div key={phase.id} className="drawer-bar-row mono">
-                          <span className="drawer-bar-label" title={phase.name}>
-                            {phase.name}
-                          </span>
-                          <div className="drawer-bar-track">
-                            <div
-                              className="drawer-bar-fill"
-                              style={{
-                                width: `${Math.max(4, Math.round((ms / maxPhaseMs) * 100))}%`,
-                                background: PHASE_META[phase.state]?.color ?? "#4CC9F0",
-                              }}
-                            />
-                          </div>
-                          <span className="drawer-bar-val">{formatDurationMs(ms)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-
                 {run.tokens > 0 ? (
                   <div className="drawer-chart-card">
                     <div className="drawer-chart-head mono">

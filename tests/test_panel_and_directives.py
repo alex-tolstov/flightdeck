@@ -263,3 +263,76 @@ def test_forward_hook_stdin_is_fail_open_on_connection_error() -> None:
             client=client,
         )
     assert out == {}
+
+
+def test_stale_dialog_auto_dismisses_when_agent_resumes_and_manual_dismiss(tmp_path: Path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from flightdeck.models import Phase, PhaseState
+    from flightdeck.views import RunView
+
+    t0 = datetime(2026, 12, 2, 10, 0, tzinfo=UTC)
+    r0 = apply_patch(
+        None,
+        RunPatch(
+            id="claude_code:s-dlg",
+            source="claude_code",
+            state=RunState.waiting,
+            updated_at=t0,
+            phases=[Phase(id="p1", name="Research", state=PhaseState.active, started_at=t0)],
+            panel=PanelPatch(
+                dialog=DialogPrompt(
+                    id="d1", prompt="Proceed?", kind="confirm", options=["Yes", "No"], created_at=t0
+                )
+            ),
+        ),
+    )
+    assert RunView.of(r0).has_open_dialog is True
+
+    # Agent moves on 10 minutes later (state=working, p1 done -> p2 active) without user reply
+    t1 = t0 + timedelta(minutes=10)
+    r1 = apply_patch(
+        r0,
+        RunPatch(
+            id="claude_code:s-dlg",
+            state=RunState.working,
+            updated_at=t1,
+            phases=[
+                Phase(id="p1", name="Research", state=PhaseState.done),
+                Phase(id="p2", name="Build", state=PhaseState.active),
+            ],
+        ),
+    )
+    view = RunView.of(r1)
+    assert view.has_open_dialog is False
+    assert r1.panel and r1.panel.dialog and r1.panel.dialog.dismissed_reason == "agent_resumed"
+    # Phase 1 preserved started_at=t0 and computed 600s duration!
+    assert r1.phases[0].started_at == t0
+    assert r1.phases[0].duration_seconds == 600.0
+    assert r1.phases[1].started_at == t1
+
+    # Also test REST POST /api/runs/{id}/dialogs/dismiss endpoint
+    with _make_client(tmp_path) as client:
+        client.post(
+            "/api/report",
+            json={
+                "run_id": "antigravity:d-test",
+                "panel": {
+                    "dialog": {
+                        "id": "dlg-9",
+                        "prompt": "Continue?",
+                        "kind": "confirm",
+                        "options": ["Go"],
+                    }
+                },
+            },
+        )
+        res = client.post(
+            "/api/runs/antigravity:d-test/dialogs/dismiss",
+            json={"reason": "timeout", "dialog_id": "dlg-9"},
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["state"] == "working"
+        assert body["has_open_dialog"] is False
+        assert body["panel"]["dialog"]["dismissed_reason"] == "timeout"

@@ -55,6 +55,11 @@ class ReplyCreate(BaseModel):
     dialog_id: str | None = None
 
 
+class DialogDismiss(BaseModel):
+    reason: str = "user_dismissed"
+    dialog_id: str | None = None
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.load()
     engine = make_engine(settings.server.database_url)
@@ -203,6 +208,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def reply_run(run_id: str, body: ReplyCreate) -> RunView:
         try:
             updated = await hub.reply_to_run(run_id, body.text, dialog_id=body.dialog_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="run not found") from exc
+        return RunView.of(updated)
+
+    @api.post("/runs/{run_id}/dialogs/dismiss", response_model=RunView, dependencies=write,
+              summary="Dismiss or expire an open agent dialog")
+    async def dismiss_dialog(run_id: str, body: DialogDismiss) -> RunView:
+        try:
+            updated = await hub.dismiss_dialog(
+                run_id, reason=body.reason, dialog_id=body.dialog_id
+            )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="run not found") from exc
         return RunView.of(updated)

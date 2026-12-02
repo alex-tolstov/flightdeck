@@ -202,6 +202,7 @@ export function normalizeRun(raw: Partial<RunView> & { id: string }): RunView {
 
   const panel = raw.panel ?? null;
   const checklist = panel?.checklist ?? [];
+  const subagents = panel?.subagents ?? [];
   const subtasksDone =
     typeof raw.subtasks_done === "number"
       ? raw.subtasks_done
@@ -211,7 +212,15 @@ export function normalizeRun(raw: Partial<RunView> & { id: string }): RunView {
   const hasOpenDialog =
     typeof raw.has_open_dialog === "boolean"
       ? raw.has_open_dialog
-      : Boolean(panel?.dialog && !panel.dialog.answered_at);
+      : Boolean(panel?.dialog && !panel.dialog.answered_at && !panel.dialog.dismissed_at);
+  const activeSubagents =
+    typeof raw.active_subagents === "number"
+      ? raw.active_subagents
+      : subagents.filter((s) => s.state === "running").length;
+  const completedSubagents =
+    typeof raw.completed_subagents === "number"
+      ? raw.completed_subagents
+      : subagents.filter((s) => s.state !== "running").length;
 
   return {
     id: raw.id,
@@ -236,7 +245,7 @@ export function normalizeRun(raw: Partial<RunView> & { id: string }): RunView {
     cost_usd: raw.cost_usd ?? null,
     log_tail: raw.log_tail ?? [],
     url: raw.url ?? null,
-    panel,
+    panel: panel ? { ...panel, subagents } : null,
     extra: raw.extra ?? {},
     tokens,
     phases_done: phasesDone,
@@ -245,6 +254,8 @@ export function normalizeRun(raw: Partial<RunView> & { id: string }): RunView {
     subtasks_done: subtasksDone,
     subtasks_total: subtasksTotal,
     has_open_dialog: hasOpenDialog,
+    active_subagents: activeSubagents,
+    completed_subagents: completedSubagents,
   };
 }
 
@@ -283,6 +294,9 @@ export function formatDurationMs(ms: number): string {
 }
 
 export function phaseDurationMs(phase: Phase, nowMs: number): number {
+  if (typeof phase.duration_seconds === "number" && Number.isFinite(phase.duration_seconds)) {
+    return Math.max(0, phase.duration_seconds * 1000);
+  }
   if (!phase.started_at) return 0;
   const start = Date.parse(phase.started_at);
   const end = phase.finished_at
@@ -295,8 +309,14 @@ export function phaseDurationMs(phase: Phase, nowMs: number): number {
 
 export function formatPhaseDuration(phase: Phase, nowMs: number): string {
   const diff = phaseDurationMs(phase, nowMs);
-  if (diff === 0 && !phase.finished_at && phase.state !== "active") return "";
-  return formatDurationMs(diff);
+  if (diff > 0) {
+    return phase.state === "active" || phase.state === "waiting"
+      ? `${formatDurationMs(diff)} …`
+      : formatDurationMs(diff);
+  }
+  if (phase.state === "done") return "prior";
+  if (phase.state === "active" && phase.started_at) return "0s …";
+  return "";
 }
 
 export function formatEta(run: RunView, nowMs: number): string {

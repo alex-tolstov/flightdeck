@@ -37,6 +37,7 @@ from flightdeck.models import (
     PhaseState,
     RunPatch,
     RunState,
+    SubagentRun,
     utcnow,
 )
 from flightdeck.providers import infer_provider
@@ -108,6 +109,7 @@ class AntigravityConnector(Connector):
         super().__init__(*args, **kwargs)
         self.host = self.option("host") or socket.gethostname()
         self._hook_seen: dict[str, datetime] = {}
+        self._titled: set[str] = set()
 
     def run_id(self, conversation_id: str) -> str:
         return f"{self.name}:{conversation_id}"
@@ -231,8 +233,13 @@ class AntigravityConnector(Connector):
             patch["project"] = Path(cwd).name
 
         last_input = payload.get("lastUserInput")
-        if isinstance(last_input, str) and last_input.strip():
+        if (
+            isinstance(last_input, str)
+            and last_input.strip()
+            and (event == "SessionStart" or cid not in self._titled)
+        ):
             patch["title"] = _first_line(last_input, 80)
+            self._titled.add(cid)
 
         model_name = payload.get("modelName")
         if isinstance(model_name, str) and model_name and model_name.lower() != "auto":
@@ -289,9 +296,15 @@ class AntigravityConnector(Connector):
                     phases = _phases_from_tool(tool_name, tool_args)
                     if phases is not None:
                         patch["phases"] = phases
+                    panel_fields: dict[str, Any] = {}
                     art = _artifact_from_write_tool(tool_name, tool_args)
                     if art is not None:
-                        patch["panel"] = PanelPatch(artifact_ops=[art])
+                        panel_fields["artifact_ops"] = [art]
+                    sub = _subagent_from_tool(tool_name, tool_args, now)
+                    if sub is not None:
+                        panel_fields["subagent_ops"] = [sub]
+                    if panel_fields:
+                        patch["panel"] = PanelPatch(**panel_fields)
             case "PostInvocation":
                 patch["state"] = RunState.working
             case "Stop":
@@ -356,6 +369,20 @@ def _artifact_from_write_tool(tool_name: str, args: Any) -> ArtifactRef | None:
     )
 
 
+def _subagent_from_tool(tool_name: str, args: Any, now: datetime) -> SubagentRun | None:
+    if tool_name != "invoke_subagent" or not isinstance(args, dict):
+        return None
+    role = str(args.get("Role") or args.get("TypeName") or "subagent")
+    prompt = args.get("Prompt")
+    return SubagentRun(
+        id=f"agy-{_slug(role)}-{int(now.timestamp())}",
+        agent_type=role,
+        description=_first_line(str(prompt), 90) if isinstance(prompt, str) and prompt else None,
+        state="running",
+        started_at=now,
+    )
+
+
 def hooks_settings(command: str = "flightdeck hook antigravity") -> dict[str, Any]:
     """Generate the ``hooks.json`` block for Antigravity (~/.gemini/config/hooks.json).
 
@@ -380,11 +407,16 @@ def agent_rule_markdown() -> str:
     return (
         "# Flightdeck Live Progress Reporting\n\n"
         "You have access to the `flightdeck` MCP server (`report_progress` and `ask_human`).\n"
-        "- On any multi-step task, call `report_progress` once with your `phases`, `checklist` "
-        "(subtasks), and `eta_minutes`, then update it when phases/subtasks change or when you "
-        "produce a key metric (`metrics`) or report/briefing file (`artifacts`).\n"
+        "- **Keep the 2-tier hierarchy crystal clear:**\n"
+        "  - `phases` = top-level **Mission Phases** for the overall task (e.g. "
+        "`[\"Research\", \"Implement\", \"Verify\", \"Ship\"]`). Send once at task start, then "
+        "call `report_progress(phase=\"...\")` as you enter each phase and "
+        "`complete_phase=\"...\"` when finished so Flightdeck records exact time spent per phase.\n"
+        "  - `checklist` = **Current Phase Steps** (fine-grained subtasks *inside* the active "
+        "phase). Update `checklist` as subtasks finish.\n"
+        "- Report key `metrics` (e.g. test counts) and key `artifacts` (HTML/Markdown reports).\n"
         "- If you receive a `[Flightdeck]` status request in context, immediately call "
-        "`report_progress` with your current progress, checklist, metrics, and blockers.\n"
+        "`report_progress` with your current phase, checklist, ETA, and blockers.\n"
         "- For simple human decisions (button choice or short confirmation) while working "
         "autonomously, you may call `ask_human(prompt, options)` so the user can reply from "
         "their Flightdeck cockpit or phone.\n"

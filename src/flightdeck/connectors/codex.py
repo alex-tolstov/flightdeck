@@ -229,6 +229,7 @@ class CodexConnector(Connector):
         self.active_window = timedelta(seconds=float(self.option("active_seconds", 90)))
         self.idle_window = timedelta(hours=float(self.option("idle_hours", 6)))
         self.emit_usage = bool(self.option("emit_usage", True))
+        self.estimate_cost = bool(self.option("estimate_cost", False))
         self.host = self.option("host") or socket.gethostname()
         self.parser = CodexTranscriptParser(self.option("model_providers"))
         self._cursors: dict[Path, _FileCursor] = {}
@@ -312,7 +313,7 @@ class CodexConnector(Connector):
                 "cwd": s.cwd,
                 "branch": s.branch,
                 "models": models,
-                "cost_usd": estimate_models_cost_usd(models),
+                "cost_usd": estimate_models_cost_usd(models) if self.estimate_cost else None,
                 "log_tail": s.log[-8:],
                 "updated_at": s.last_ts or now,
             }
@@ -350,12 +351,16 @@ class CodexConnector(Connector):
                         cache_read_tokens=cr,
                         cache_write_tokens=cw,
                         requests=req,
-                        cost_usd=estimate_tokens_cost_usd(
-                            model,
-                            input_tokens=inp,
-                            output_tokens=out,
-                            cache_read_tokens=cr,
-                            cache_write_tokens=cw,
+                        cost_usd=(
+                            estimate_tokens_cost_usd(
+                                model,
+                                input_tokens=inp,
+                                output_tokens=out,
+                                cache_read_tokens=cr,
+                                cache_write_tokens=cw,
+                            )
+                            if self.estimate_cost
+                            else None
                         ),
                     )
                 )

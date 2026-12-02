@@ -160,6 +160,47 @@ def _purge(args: argparse.Namespace) -> None:
     print(f"Purged {target}: {summary}")
 
 
+def _check_providers(args: argparse.Namespace) -> None:
+    from flightdeck.config import Settings
+    from flightdeck.connectors import ConnectorError, available_connectors
+
+    settings = Settings.load(args.config)
+    registry = available_connectors()
+
+    async def _noop(_: Any) -> None:
+        return None
+
+    async def _run() -> int:
+        failures = 0
+        checked = 0
+        for cfg in settings.connectors:
+            if not cfg.enabled or cfg.type not in ("anthropic", "moonshot"):
+                continue
+            cls = registry.get(cfg.type)
+            if cls is None:
+                continue
+            checked += 1
+            conn = cls(cfg.instance_name, cfg.options, emit=_noop)
+            try:
+                batch = await conn.poll()
+                print(
+                    f"  [OK]   {cfg.instance_name} ({cfg.type}): "
+                    f"usage={len(batch.usage)} balances={len(batch.balances)}"
+                )
+            except ConnectorError as exc:
+                failures += 1
+                print(f"  [FAIL] {cfg.instance_name} ({cfg.type}): {exc}")
+            finally:
+                await conn.stop()
+        if checked == 0:
+            print("No enabled billing provider connectors (anthropic/moonshot) in config.")
+        return failures
+
+    failures = asyncio.run(_run())
+    if failures:
+        raise SystemExit(1)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="flightdeck", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -217,6 +258,12 @@ def main(argv: list[str] | None = None) -> None:
     purge.add_argument("--source", help="connector source name to purge (e.g. demo)")
     purge.add_argument("--all", action="store_true", help="purge every source in the database")
     purge.set_defaults(func=_purge)
+
+    check = sub.add_parser(
+        "check-providers", help="poll enabled billing providers (anthropic/moonshot) once"
+    )
+    check.add_argument("-c", "--config", help="config file (default: $FLIGHTDECK_CONFIG)")
+    check.set_defaults(func=_check_providers)
 
     args = parser.parse_args(argv)
     if args.command != "hook":

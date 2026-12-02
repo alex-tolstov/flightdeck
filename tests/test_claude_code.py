@@ -186,4 +186,37 @@ async def test_passive_transcript_extracts_message_todos_metrics_and_artifacts(t
     assert any(m.label == "Tools" and m.value == "2" for m in (run.panel.metrics or []))
     assert run.panel.checklist and len(run.panel.checklist) == 2
     assert run.panel.artifact_ops and run.panel.artifact_ops[0].label == "plan.md"
-    assert run.cost_usd is not None and run.cost_usd > 0
+    # Subscription / local transcript hides estimated USD cost by default (Q3)
+    assert run.cost_usd is None
+
+
+def test_subagent_hooks_and_noisy_tool_filtering(tmp_path: Path):
+    c = make(tmp_path)
+    base = {"session_id": SID, "cwd": "/home/alex/code/app"}
+
+    # Noisy Yield tool should not overwrite message
+    b0 = c.handle_hook({**base, "hook_event_name": "PreToolUse", "tool_name": "Yield"})
+    assert b0.runs[0].message is None
+
+    b1 = c.handle_hook(
+        {
+            **base,
+            "hook_event_name": "SubagentStart",
+            "agent_id": "sub-1",
+            "agent_type": "Explore",
+            "description": "Inspect GPU pipeline",
+        }
+    )
+    assert b1.runs[0].panel and b1.runs[0].panel.subagent_ops
+    assert b1.runs[0].panel.subagent_ops[0].state == "running"
+
+    b2 = c.handle_hook(
+        {
+            **base,
+            "hook_event_name": "SubagentStop",
+            "agent_id": "sub-1",
+            "agent_type": "Explore",
+        }
+    )
+    assert b2.runs[0].panel and b2.runs[0].panel.subagent_ops
+    assert b2.runs[0].panel.subagent_ops[0].state == "done"

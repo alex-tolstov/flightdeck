@@ -92,6 +92,7 @@ class GeminiCLIConnector(Connector):
         self.active_window = timedelta(seconds=float(self.option("active_seconds", 90)))
         self.idle_window = timedelta(hours=float(self.option("idle_hours", 6)))
         self.emit_usage = bool(self.option("emit_usage", True))
+        self.estimate_cost = bool(self.option("estimate_cost", False))
         self.host = self.option("host") or socket.gethostname()
         self._mtimes: dict[Path, float] = {}
         self._hook_seen: dict[str, datetime] = {}
@@ -223,7 +224,7 @@ class GeminiCLIConnector(Connector):
                 "location": Location.local,
                 "host": self.host,
                 "models": model_list,
-                "cost_usd": estimate_models_cost_usd(model_list),
+                "cost_usd": estimate_models_cost_usd(model_list) if self.estimate_cost else None,
                 "log_tail": log[-8:],
                 "updated_at": last_ts,
             }
@@ -250,12 +251,16 @@ class GeminiCLIConnector(Connector):
                     cache_read_tokens=cr,
                     cache_write_tokens=cw,
                     requests=req,
-                    cost_usd=estimate_tokens_cost_usd(
-                        model,
-                        input_tokens=inp,
-                        output_tokens=out,
-                        cache_read_tokens=cr,
-                        cache_write_tokens=cw,
+                    cost_usd=(
+                        estimate_tokens_cost_usd(
+                            model,
+                            input_tokens=inp,
+                            output_tokens=out,
+                            cache_read_tokens=cr,
+                            cache_write_tokens=cw,
+                        )
+                        if self.estimate_cost
+                        else None
                     ),
                 )
             )
