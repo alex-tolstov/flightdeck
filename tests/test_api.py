@@ -93,6 +93,50 @@ def test_usage_summary_prefers_finer_buckets(client):
     assert usage["providers"][0]["sources"][0]["total_tokens"] == 100
 
 
+def test_usage_today_keeps_billing_source_with_zero_instead_of_dropping_to_local(client):
+    now = utcnow().replace(minute=0, second=0, microsecond=0)
+    two_days_ago = (now - timedelta(days=2)).replace(hour=0)
+    batch = {
+        "usage": [
+            {
+                "provider": "anthropic",
+                "model": "claude-sonnet-5-5",
+                "bucket_start": two_days_ago.isoformat(),
+                "bucket_width": "1d",
+                "source": "anthropic",
+                "input_tokens": 5000,
+                "cost_usd": 0.42,
+            },
+            {
+                "provider": "anthropic",
+                "model": "claude-opus-5-5",
+                "bucket_start": now.isoformat(),
+                "bucket_width": "1h",
+                "source": "claude_code",
+                "input_tokens": 900_000,
+            },
+        ],
+        "balances": [
+            {
+                "provider": "anthropic",
+                "source": "anthropic",
+                "kind": "limit",
+                "amount": 0.42,
+                "limit": 500.0,
+            }
+        ],
+    }
+    client.post("/api/ingest", json=batch)
+
+    today_usage = client.get("/api/usage", params={"period": "today"}).json()
+    sources = today_usage["providers"][0]["sources"]
+    assert [s["source"] for s in sources] == ["anthropic", "claude_code"]
+    assert sources[0]["total_tokens"] == 0
+    assert sources[0]["cost_usd"] == 0.0
+    assert sources[1]["total_tokens"] == 900_000
+    assert sources[1]["cost_usd"] is None
+
+
 def test_write_endpoints_need_the_token(tmp_path):
     settings = make_settings(tmp_path, ingest_token="s3cret")
     with TestClient(create_app(settings)) as c:

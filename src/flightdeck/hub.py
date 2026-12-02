@@ -456,11 +456,32 @@ class Hub:
             src.total_tokens += totals.total_tokens
             if totals.cost_usd is not None:
                 src.cost_usd = (src.cost_usd or 0.0) + totals.cost_usd
+
+        # Keep every active source (seen in the last 30d or reporting a balance) visible
+        # across all periods so switching to "Today" never silently jumps from a billing API
+        # source (0 today) to a local transcript source.
+        known_sources = await self.store.list_usage_sources(since=self._period_start("30d"))
+        balances = await self.store.list_balances()
+        balance_sources = {(b.provider, b.source) for b in balances}
+        for provider, source in set(known_sources) | balance_sources:
+            if source not in providers[provider]:
+                is_billing = source == provider or (provider, source) in balance_sources
+                providers[provider][source] = SourceTotals(
+                    source=source,
+                    total_tokens=0,
+                    cost_usd=0.0 if is_billing else None,
+                    models=[],
+                )
+
         out = []
         for provider, sources in sorted(providers.items()):
-            for src in sources.values():
+            ordered = sorted(
+                sources.values(),
+                key=lambda s: (0 if s.source == provider else 1, s.source),
+            )
+            for src in ordered:
                 src.models.sort(key=lambda m: m.total_tokens, reverse=True)
-            out.append(ProviderUsage(provider=provider, sources=list(sources.values())))
+            out.append(ProviderUsage(provider=provider, sources=ordered))
         points = [UsagePoint(day=d, provider=p, source=s, total_tokens=t)
                   for (d, p, s), t in sorted(daily.items())]
         return UsageSummary(period=period, since=since, providers=out, daily=points)

@@ -23,6 +23,14 @@ const PERIOD_LABELS: Array<{ id: Period; label: string }> = [
   { id: "30d", label: "Month" },
 ];
 
+function sourceDisplayName(source: string, provider: string): string {
+  if (source.toLowerCase() === provider.toLowerCase()) {
+    const domain = providerDomain(provider);
+    return domain ? `${source} · API (${domain})` : `${source} · API`;
+  }
+  return `${source} · local`;
+}
+
 function pickSource(p: ProviderUsage, selected: Record<string, string>): SourceTotals | null {
   if (p.sources.length === 0) return null;
   const chosen = selected[p.provider];
@@ -119,7 +127,9 @@ export function UsagePanel({
           const color = providerColor(p.provider);
           const domain = providerDomain(p.provider);
           const bal = balances.find(
-            (b) => b.provider.toLowerCase() === p.provider.toLowerCase(),
+            (b) =>
+              b.provider.toLowerCase() === p.provider.toLowerCase() &&
+              b.source.toLowerCase() === src.source.toLowerCase(),
           );
           const maxModelTokens = Math.max(1, ...src.models.map((m) => m.total_tokens));
 
@@ -147,12 +157,14 @@ export function UsagePanel({
                     >
                       {p.sources.map((s) => (
                         <option key={s.source} value={s.source}>
-                          {s.source}
+                          {sourceDisplayName(s.source, p.provider)}
                         </option>
                       ))}
                     </select>
-                  ) : (
+                  ) : src.source.toLowerCase() === p.provider.toLowerCase() ? (
                     domain ?? src.source
+                  ) : (
+                    `${src.source} · local`
                   )}
                 </span>
               </div>
@@ -227,29 +239,35 @@ export function UsagePanel({
               ) : null}
 
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                {src.models.slice(0, 5).map((m, idx) => {
-                  const pct = Math.max(3, Math.round((m.total_tokens / maxModelTokens) * 100));
-                  const opacity = Math.max(0.45, 1 - idx * 0.2);
-                  return (
-                    <div key={m.model} className="model-bar-row">
-                      <span className="model-name" title={m.model}>
-                        {m.model}
-                      </span>
-                      <div className="model-track">
-                        <div
-                          style={{
-                            width: `${pct}%`,
-                            height: "100%",
-                            background: color,
-                            opacity,
-                            borderRadius: 2,
-                          }}
-                        />
+                {src.models.length === 0 ? (
+                  <div className="mono" style={{ fontSize: 12, color: "var(--faint)" }}>
+                    No usage recorded in this period
+                  </div>
+                ) : (
+                  src.models.slice(0, 5).map((m, idx) => {
+                    const pct = Math.max(3, Math.round((m.total_tokens / maxModelTokens) * 100));
+                    const opacity = Math.max(0.45, 1 - idx * 0.2);
+                    return (
+                      <div key={m.model} className="model-bar-row">
+                        <span className="model-name" title={m.model}>
+                          {m.model}
+                        </span>
+                        <div className="model-track">
+                          <div
+                            style={{
+                              width: `${pct}%`,
+                              height: "100%",
+                              background: color,
+                              opacity,
+                              borderRadius: 2,
+                            }}
+                          />
+                        </div>
+                        <span className="model-tok">{formatTokens(m.total_tokens)}</span>
                       </div>
-                      <span className="model-tok">{formatTokens(m.total_tokens)}</span>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                )}
               </div>
             </div>
           );

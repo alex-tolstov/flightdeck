@@ -167,6 +167,16 @@ class Store:
                 for r in rows
             ]
 
+    async def list_usage_sources(self, *, since: datetime) -> list[tuple[str, str]]:
+        q = (
+            select(UsageRow.provider, UsageRow.source)
+            .where(UsageRow.bucket_start >= since)
+            .distinct()
+        )
+        async with self._sessions() as s:
+            rows = (await s.execute(q)).all()
+            return [(str(r[0]), str(r[1])) for r in rows]
+
     # -- balances -----------------------------------------------------------
 
     async def upsert_balances(self, balances: Iterable[Balance]) -> None:
