@@ -442,3 +442,123 @@ def test_eta_ignores_instant_phases_and_protects_agent_and_user_titles(tmp_path:
         assert r_agent.status_code == 200
         r_final = client.get(f"/api/runs/{rid}").json()
         assert r_final["title"] == "Katya Job Search"
+
+
+def test_fuzzy_duplicate_checklist_phase_transition_clears_stale_and_prompt_title_lock() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from flightdeck.merge import checklist_mirrors_phases
+    from flightdeck.models import Phase, PhaseState
+    from flightdeck.views import RunView
+
+    t0 = datetime(2026, 12, 2, 10, 0, tzinfo=UTC)
+
+    # 1. Exact pattern from real session: shortened phases vs verbose checklist of the SAME steps
+    phases = [
+        Phase(id="s1", name="Step 1 keys+queue", state=PhaseState.done),
+        Phase(id="s2", name="Step 2 Maya walk", state=PhaseState.done),
+        Phase(id="s3", name="Step 3 later surfaces", state=PhaseState.done),
+        Phase(id="s4", name="Step 4 free account", state=PhaseState.done),
+        Phase(id="s5", name="Step 5 honest failure", state=PhaseState.active),
+        Phase(id="lk", name="Lock checks a-f", state=PhaseState.todo),
+        Phase(id="rp", name="Report", state=PhaseState.todo),
+    ]
+    verbose_copy = [
+        ChecklistItem(id="c1", text="Step 1 keys blank + queue consumer", done=True),
+        ChecklistItem(id="c2", text="Step 2 Maya walk (tidy, way out, reload)", done=True),
+        ChecklistItem(id="c3", text="Step 3 career-profile card, /cv quiet line", done=True),
+        ChecklistItem(id="c4", text="Step 4 free account (403 plan_required)", done=True),
+        ChecklistItem(id="c5", text="Step 5 honest failure with no model", done=False),
+        ChecklistItem(id="c6", text="Lock checks a-f on Postgres", done=False),
+        ChecklistItem(id="c7", text="Write report", done=False),
+    ]
+    assert checklist_mirrors_phases(verbose_copy, phases) is True
+
+    # Distinct tactical sub-steps inside the active phase must NOT be treated as duplicates
+    real_substeps = [
+        ChecklistItem(id="t1", text="Run Playwright onboarding test", done=True),
+        ChecklistItem(id="t2", text="Verify Redis worker logs", done=False),
+        ChecklistItem(id="t3", text="Capture desktop screenshots", done=False),
+    ]
+    assert checklist_mirrors_phases(real_substeps, phases) is False
+
+    # 2. Applying verbose duplicate checklist drops it; genuine substeps survive until phase changes
+    r0 = apply_patch(
+        None,
+        RunPatch(
+            id="claude_code:dup-1",
+            source="claude_code",
+            state=RunState.working,
+            title="Initial session goal",
+            updated_at=t0,
+            eta=t0 + timedelta(minutes=30),
+            phases=phases,
+            panel=PanelPatch(checklist=verbose_copy),
+            extra={"title_source": "prompt"},
+        ),
+    )
+    assert r0.panel is not None and r0.panel.checklist == []
+
+    # Add genuine sub-steps for Step 5
+    r1 = apply_patch(
+        r0,
+        RunPatch(
+            id="claude_code:dup-1",
+            updated_at=t0 + timedelta(minutes=5),
+            panel=PanelPatch(checklist=real_substeps),
+        ),
+    )
+    assert r1.panel is not None and len(r1.panel.checklist) == 3
+
+    # Advancing to Lock checks a-f without a fresh checklist clears Step 5's old substeps
+    phases_next = [
+        p.model_copy(
+            update={
+                "state": PhaseState.done
+                if p.id == "s5"
+                else PhaseState.active
+                if p.id == "lk"
+                else p.state
+            }
+        )
+        for p in phases
+    ]
+    r2 = apply_patch(
+        r1,
+        RunPatch(
+            id="claude_code:dup-1",
+            updated_at=t0 + timedelta(minutes=10),
+            phases=phases_next,
+        ),
+    )
+    assert r2.panel is not None and r2.panel.checklist == []
+
+    # Starting a brand-new mission clears stale ETA from the previous mission
+    r3 = apply_patch(
+        r2,
+        RunPatch(
+            id="claude_code:dup-1",
+            updated_at=t0 + timedelta(minutes=15),
+            phases=[
+                Phase(id="f2", name="F2 Proxy", state=PhaseState.active),
+                Phase(id="f3", name="F3 RenderAsync", state=PhaseState.todo),
+                Phase(id="verify", name="Verify", state=PhaseState.todo),
+            ],
+        ),
+    )
+    assert r3.eta is None
+
+    # 3. A follow-up prompt-level title must NOT overwrite an existing session title
+    r4 = apply_patch(
+        r3,
+        RunPatch(
+            id="claude_code:dup-1",
+            updated_at=t0 + timedelta(minutes=20),
+            title="Are you sure you fixed the bug?",
+            state=RunState.review,
+            extra={"title_source": "prompt"},
+        ),
+    )
+    assert r4.title == "Initial session goal"
+    # Review state suppresses eta_estimated
+    assert RunView.of(r4).eta_estimated is None

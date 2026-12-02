@@ -4,10 +4,11 @@ import {
   STATE_META,
   TONE_COLORS,
   TONE_FILLS,
+  checklistMirrorsPhases,
   formatCurrency,
   formatDurationMs,
-  formatEta,
   formatPhaseDuration,
+  formatStatusEtaLabel,
   formatTimeHM,
   formatTokens,
   modelTotalTokens,
@@ -161,12 +162,16 @@ export function AgentPanelDrawer({
   const st = STATE_META[run.state] ?? STATE_META.working;
   const panel = run.panel;
   const dialog = panel?.dialog ?? null;
+  const runActive = run.state === "working";
+  const frozenAtMs = Date.parse(run.ended_at || run.updated_at);
   const elapsedMs = Math.max(
     0,
-    (run.ended_at ? Date.parse(run.ended_at) : nowMs) - Date.parse(run.started_at),
+    (runActive ? nowMs : frozenAtMs) - Date.parse(run.started_at),
   );
 
-  const phaseMsList = run.phases.map((p) => phaseDurationMs(p, nowMs));
+  const phaseMsList = run.phases.map((p) =>
+    phaseDurationMs(p, nowMs, runActive ? undefined : frozenAtMs),
+  );
   const maxPhaseMs = Math.max(1, ...phaseMsList);
 
   const subagents = panel?.subagents ?? [];
@@ -228,11 +233,7 @@ export function AgentPanelDrawer({
   const isDialogExpired = Boolean(dialog && !dialog.answered_at && dialog.dismissed_at);
 
   const rawChecklist = panel?.checklist ?? [];
-  const checklistRepeatsPhases =
-    rawChecklist.length > 0 &&
-    rawChecklist.length === run.phases.length &&
-    rawChecklist.every((item, i) => item.text.trim() === run.phases[i]?.name.trim());
-  const distinctChecklist = checklistRepeatsPhases ? [] : rawChecklist;
+  const distinctChecklist = checklistMirrorsPhases(rawChecklist, run.phases) ? [] : rawChecklist;
 
   const handleSaveTitle = async () => {
     if (!titleDraft.trim()) return;
@@ -299,7 +300,7 @@ export function AgentPanelDrawer({
               <div className="drawer-sub mono">
                 <span style={{ color: st.text }}>{st.label}</span>
                 {run.harness ? ` · ${run.harness}` : ""}
-                {` · span ${formatDurationMs(elapsedMs)} · ETA ${formatEta(run, nowMs)}`}
+                {` · span ${formatDurationMs(elapsedMs)} · ${formatStatusEtaLabel(run, nowMs)}`}
               </div>
             </div>
           </div>
@@ -510,7 +511,7 @@ export function AgentPanelDrawer({
                                     : "var(--faint)",
                             }}
                           >
-                            {formatPhaseDuration(p, nowMs) || "—"}
+                            {formatPhaseDuration(p, nowMs, runActive, frozenAtMs) || "—"}
                           </span>
                         </div>
                       );

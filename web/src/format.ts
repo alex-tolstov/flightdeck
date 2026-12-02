@@ -1,4 +1,12 @@
-import type { ModelUse, PanelTone, Phase, PhaseState, RunState, RunView } from "./types";
+import type {
+  ChecklistItem,
+  ModelUse,
+  PanelTone,
+  Phase,
+  PhaseState,
+  RunState,
+  RunView,
+} from "./types";
 
 export const TONE_COLORS: Record<PanelTone, string> = {
   neutral: "#E6EAF0",
@@ -176,8 +184,17 @@ export function normalizeRun(raw: Partial<RunView> & { id: string }): RunView {
     currentPhaseName = active?.name ?? null;
   }
 
-  let etaEstimated = raw.eta_estimated ?? raw.eta ?? null;
-  if (!etaEstimated && phases.length > 0) {
+  const phaseStarts = phases
+    .map((p) => (p.started_at ? Date.parse(p.started_at) : Number.NaN))
+    .filter((ms) => Number.isFinite(ms));
+  const missionStartMs = phaseStarts.length > 0 ? Math.min(...phaseStarts) : null;
+  const validRawEta =
+    raw.eta && (missionStartMs === null || Date.parse(raw.eta) >= missionStartMs)
+      ? raw.eta
+      : null;
+
+  let etaEstimated = raw.eta_estimated ?? validRawEta;
+  if (!etaEstimated && (raw.state === "working" || raw.state === "waiting") && phases.length > 0) {
     const durations = phases
       .filter((p) => p.state === "done")
       .map((p) => {
@@ -208,13 +225,18 @@ export function normalizeRun(raw: Partial<RunView> & { id: string }): RunView {
 
   const panel = raw.panel ?? null;
   const checklist = panel?.checklist ?? [];
+  const mirrors = checklistMirrorsPhases(checklist, phases);
   const subagents = panel?.subagents ?? [];
-  const subtasksDone =
-    typeof raw.subtasks_done === "number"
+  const subtasksDone = mirrors
+    ? 0
+    : typeof raw.subtasks_done === "number"
       ? raw.subtasks_done
       : checklist.filter((c) => c.done).length;
-  const subtasksTotal =
-    typeof raw.subtasks_total === "number" ? raw.subtasks_total : checklist.length;
+  const subtasksTotal = mirrors
+    ? 0
+    : typeof raw.subtasks_total === "number"
+      ? raw.subtasks_total
+      : checklist.length;
   const hasOpenDialog =
     typeof raw.has_open_dialog === "boolean"
       ? raw.has_open_dialog
@@ -299,7 +321,55 @@ export function formatDurationMs(ms: number): string {
   return `${hrs}h${String(mins).padStart(2, "0")}m`;
 }
 
-export function phaseDurationMs(phase: Phase, nowMs: number): number {
+function wordTokens(text: string): Set<string> {
+  return new Set(text.toLowerCase().match(/[a-z0-9]+/g) ?? []);
+}
+
+export function checklistMirrorsPhases(
+  checklist: ChecklistItem[],
+  phases: Phase[],
+): boolean {
+  if (checklist.length === 0 || phases.length === 0) return false;
+  const phaseNorms = phases.map((p) => p.name.trim().toLowerCase());
+  const phaseToks = phases.map((p) => wordTokens(p.name));
+
+  const matches = (text: string, idx: number): boolean => {
+    const norm = text.trim().toLowerCase();
+    if (!norm) return false;
+    const toks = wordTokens(norm);
+    const order: number[] = [];
+    if (idx < phases.length) order.push(idx);
+    for (let i = 0; i < phases.length; i += 1) {
+      if (i !== idx) order.push(i);
+    }
+    for (const pi of order) {
+      const pn = phaseNorms[pi];
+      if (!pn) continue;
+      if (norm === pn || (pn.length >= 4 && norm.includes(pn)) || (norm.length >= 4 && pn.includes(norm))) {
+        return true;
+      }
+      const pt = phaseToks[pi];
+      const smaller = Math.min(toks.size, pt.size);
+      if (smaller >= 2) {
+        let overlap = 0;
+        toks.forEach((t) => {
+          if (pt.has(t)) overlap += 1;
+        });
+        if (overlap / smaller >= 0.6) return true;
+      }
+    }
+    return false;
+  };
+
+  let matched = 0;
+  for (let i = 0; i < checklist.length; i += 1) {
+    if (matches(checklist[i].text, i)) matched += 1;
+  }
+  if (checklist.length === 1) return matched === 1;
+  return matched / checklist.length >= 0.6 && matched / phases.length >= 0.5;
+}
+
+export function phaseDurationMs(phase: Phase, nowMs: number, frozenAtMs?: number): number {
   if (typeof phase.duration_seconds === "number" && Number.isFinite(phase.duration_seconds)) {
     return Math.max(0, phase.duration_seconds * 1000);
   }
@@ -308,28 +378,39 @@ export function phaseDurationMs(phase: Phase, nowMs: number): number {
   const end = phase.finished_at
     ? Date.parse(phase.finished_at)
     : phase.state === "active" || phase.state === "waiting"
-      ? nowMs
+      ? (frozenAtMs ?? nowMs)
       : start;
   return Math.max(0, end - start);
 }
 
-export function formatPhaseDuration(phase: Phase, nowMs: number): string {
-  const diff = phaseDurationMs(phase, nowMs);
+export function formatPhaseDuration(
+  phase: Phase,
+  nowMs: number,
+  runActive = true,
+  frozenAtMs?: number,
+): string {
+  const diff = phaseDurationMs(phase, nowMs, runActive ? undefined : frozenAtMs);
   if (diff > 0) {
-    return phase.state === "active" || phase.state === "waiting"
+    return (phase.state === "active" || phase.state === "waiting") && runActive
       ? `${formatDurationMs(diff)} …`
       : formatDurationMs(diff);
   }
   if (phase.state === "done") return "prior";
-  if (phase.state === "active" && phase.started_at) return "0s …";
+  if (phase.state === "active" && phase.started_at) return runActive ? "0s …" : "0s";
   return "";
 }
 
 export function formatEta(run: RunView, nowMs: number): string {
-  if (run.state === "failed") return "stopped";
-  if (run.state === "done" || run.state === "review") {
+  if (run.state === "failed") {
+    const t = run.ended_at || run.updated_at;
+    return `stopped ${formatTimeHM(t)}`;
+  }
+  if (run.state === "done") {
     const t = run.ended_at || run.updated_at;
     return `done ${formatTimeHM(t)}`;
+  }
+  if (run.state === "review") {
+    return `paused ${formatTimeHM(run.updated_at)}`;
   }
   const target = run.eta_estimated || run.eta;
   if (!target) return run.state === "waiting" ? "awaiting reply" : "—";
@@ -343,6 +424,14 @@ export function formatEta(run: RunView, nowMs: number): string {
   const dur = formatDurationMs(diff);
   if (run.state === "waiting") return `~${dur} after reply`;
   return run.eta ? dur : `~${dur}`;
+}
+
+export function formatStatusEtaLabel(run: RunView, nowMs: number): string {
+  const value = formatEta(run, nowMs);
+  if (run.state === "working" || run.state === "waiting") {
+    return `ETA ${value}`;
+  }
+  return value;
 }
 
 export function formatTimeHM(iso: string | Date): string {

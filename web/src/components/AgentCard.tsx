@@ -19,15 +19,19 @@ interface AgentCardProps {
 
 export function AgentCard({ run, selected, nowMs, onSelect }: AgentCardProps) {
   const st = STATE_META[run.state] ?? STATE_META.working;
+  const runActive = run.state === "working";
+  const frozenAtMs = Date.parse(run.ended_at || run.updated_at);
   const elapsedMs = Math.max(
     0,
-    (run.ended_at ? Date.parse(run.ended_at) : nowMs) - Date.parse(run.started_at),
+    (runActive ? nowMs : frozenAtMs) - Date.parse(run.started_at),
   );
 
   const activePhaseIdx = run.phases.findIndex((p) => p.state !== "done");
   const activePhase =
     activePhaseIdx === -1 ? run.phases[run.phases.length - 1] ?? null : run.phases[activePhaseIdx];
-  const activePhaseDur = activePhase ? phaseDurationMs(activePhase, nowMs) : 0;
+  const activePhaseDur = activePhase
+    ? phaseDurationMs(activePhase, nowMs, runActive ? undefined : frozenAtMs)
+    : 0;
 
   const phaseSummary =
     run.phases.length > 0
@@ -98,7 +102,8 @@ export function AgentCard({ run, selected, nowMs, onSelect }: AgentCardProps) {
             {artifactCount > 0 ? ` · ${artifactCount} ${artifactCount === 1 ? "file" : "files"}` : ""}
           </span>
           <span>
-            ETA <span style={{ color: "var(--text)" }}>{formatEta(run, nowMs)}</span>
+            {run.state === "working" || run.state === "waiting" ? "ETA " : ""}
+            <span style={{ color: "var(--text)" }}>{formatEta(run, nowMs)}</span>
           </span>
         </div>
       </div>

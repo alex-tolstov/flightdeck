@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 from flightdeck.models import (
+    ChecklistItem,
     PanelPatch,
     Phase,
     PhaseState,
@@ -14,6 +16,53 @@ from flightdeck.models import (
     RunState,
     utcnow,
 )
+
+_TITLE_RANK: dict[str | None, int] = {
+    None: 1,
+    "prompt": 1,
+    "summary": 2,
+    "agent": 3,
+    "custom": 3,
+    "user": 4,
+}
+
+
+def _tokens(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def checklist_mirrors_phases(checklist: list[ChecklistItem], phases: list[Phase]) -> bool:
+    """Return True if checklist items are just a copy/rewording of the mission phases."""
+    if not checklist or not phases:
+        return False
+    phase_norms = [p.name.strip().lower() for p in phases]
+    phase_toks = [_tokens(p.name) for p in phases]
+
+    def _matches(text: str, idx: int) -> bool:
+        norm = text.strip().lower()
+        if not norm:
+            return False
+        toks = _tokens(norm)
+        # Check same-index phase first, then any phase.
+        candidates = [idx] if idx < len(phases) else []
+        candidates.extend(i for i in range(len(phases)) if i != idx)
+        for pi in candidates:
+            pn = phase_norms[pi]
+            if not pn:
+                continue
+            if norm == pn or (len(pn) >= 4 and pn in norm) or (len(norm) >= 4 and norm in pn):
+                return True
+            pt = phase_toks[pi]
+            smaller = min(len(toks), len(pt))
+            if smaller >= 2 and len(toks & pt) / smaller >= 0.6:
+                return True
+        return False
+
+    matched = sum(1 for i, item in enumerate(checklist) if _matches(item.text, i))
+    if len(checklist) == 1:
+        return matched == 1
+    # Same length (or nearly same length) and majority of items mirror phases
+    return (matched / len(checklist)) >= 0.6 and (matched / len(phases)) >= 0.5
 
 _SCALAR_FIELDS = (
     "source",
@@ -50,16 +99,20 @@ def apply_patch(current: Run | None, patch: RunPatch) -> Run:
         run = current.model_copy(deep=True)
 
     now = patch.updated_at or utcnow()
+    prev_phase_names = {p.name for p in run.phases}
+    prev_active = next(
+        (p.id for p in run.phases if p.state in (PhaseState.active, PhaseState.waiting)),
+        None,
+    )
 
     for field in _SCALAR_FIELDS:
         if field in patch.model_fields_set:
-            # Title precedence: user > agent > passive transcript.
+            # Title precedence: user(4) > agent/custom(3) > summary(2) > prompt/unset(1).
+            # A prompt-level title never overwrites an existing non-empty title.
             if field == "title" and current is not None and current.title:
-                cur_src = current.extra.get("title_source")
-                inc_src = (patch.extra or {}).get("title_source")
-                if cur_src == "user" and inc_src != "user":
-                    continue
-                if cur_src == "agent" and inc_src not in ("user", "agent"):
+                cur_rank = _TITLE_RANK.get(current.extra.get("title_source"), 1)
+                inc_rank = _TITLE_RANK.get((patch.extra or {}).get("title_source"), 1)
+                if inc_rank < cur_rank or (inc_rank == 1 and cur_rank == 1):
                     continue
             setattr(run, field, getattr(patch, field))
 
@@ -70,24 +123,62 @@ def apply_patch(current: Run | None, patch: RunPatch) -> Run:
         if patch.state in (RunState.working, RunState.waiting):
             run.ended_at = None
 
+    phases_replaced_mission = False
     if patch.phases is not None:
         # Never let passive transcript phases clobber explicit agent-reported mission phases.
         incoming_src = (patch.extra or {}).get("phases_source")
         current_src = run.extra.get("phases_source")
         if current_src != "agent" or incoming_src == "agent":
+            new_names = {p.name for p in patch.phases}
+            if prev_phase_names and new_names:
+                overlap = len(prev_phase_names & new_names)
+                if overlap < max(1, len(new_names) // 2):
+                    phases_replaced_mission = True
             run.phases = _merge_phase_list(run.phases, patch.phases, now)
     if patch.phase_ops:
         _apply_phase_ops(run, patch, now)
+
+    new_active = next(
+        (p.id for p in run.phases if p.state in (PhaseState.active, PhaseState.waiting)),
+        None,
+    )
+    active_phase_changed = prev_active is not None and new_active != prev_active
+
     if patch.models is not None:
         run.models = [m.model_copy() for m in patch.models]
     if patch.log_tail is not None:
         run.log_tail = patch.log_tail[-20:]
     if patch.panel is not None:
         _apply_panel_patch(run, patch.panel, now)
+
+    checklist_explicit = bool(
+        patch.panel is not None and "checklist" in patch.panel.model_fields_set
+    )
+    # Clear stale mission ETA when a brand-new mission starts without an explicit new ETA.
+    if phases_replaced_mission and "eta" not in patch.model_fields_set:
+        run.eta = None
+    # Clear stale checklist when moving to a new phase or new mission without fresh steps.
+    if (
+        (phases_replaced_mission or active_phase_changed)
+        and not checklist_explicit
+        and run.panel is not None
+        and run.panel.checklist
+    ):
+        run.panel.checklist = []
+    # Never keep a checklist that merely mirrors/rewords the mission phases.
+    if (
+        run.panel is not None
+        and run.panel.checklist
+        and checklist_mirrors_phases(run.panel.checklist, run.phases)
+    ):
+        run.panel.checklist = []
+
     if patch.extra:
         merged_extra = {**run.extra, **patch.extra}
-        if run.extra.get("title_source") == "user" and patch.extra.get("title_source") != "user":
-            merged_extra["title_source"] = "user"
+        cur_src = run.extra.get("title_source")
+        inc_src = patch.extra.get("title_source")
+        if cur_src and _TITLE_RANK.get(inc_src, 0) < _TITLE_RANK.get(cur_src, 0):
+            merged_extra["title_source"] = cur_src
         run.extra = merged_extra
 
     # Auto-dismiss stale open dialogs when the agent clearly moves on without a reply.

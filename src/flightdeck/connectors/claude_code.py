@@ -446,6 +446,15 @@ class ClaudeCodeConnector(Connector):
                 continue
             s.dirty = False
             models = list(s.models.values())
+            title_source = (
+                "custom"
+                if s.custom_title
+                else "summary"
+                if s.summary
+                else "prompt"
+                if s.first_prompt
+                else None
+            )
             patch: dict[str, Any] = {
                 "id": self.run_id(s.session_id),
                 "source": self.name,
@@ -462,6 +471,8 @@ class ClaudeCodeConnector(Connector):
                 "log_tail": s.log[-8:],
                 "updated_at": s.last_ts or now,
             }
+            if title_source:
+                patch["extra"] = {"title_source": title_source}
             if s.first_ts:
                 patch["started_at"] = s.first_ts
             if state is not None:

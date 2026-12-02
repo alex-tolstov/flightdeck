@@ -161,7 +161,12 @@ class AntigravityConnector(Connector):
                 "location": Location.local,
                 "host": self.host,
                 "updated_at": updated,
-                "extra": {"conversation_id": cid},
+                "extra": {
+                    "conversation_id": cid,
+                    "title_source": "summary"
+                    if (annotations.get("title") or state_obj.get("summary"))
+                    else "prompt",
+                },
             }
             if cid not in self._hook_seen and raw_state in _CONV_STATE_MAP:
                 patch["state"] = _CONV_STATE_MAP[raw_state]
@@ -239,6 +244,7 @@ class AntigravityConnector(Connector):
             and (event == "SessionStart" or cid not in self._titled)
         ):
             patch["title"] = _first_line(last_input, 80)
+            extra["title_source"] = "prompt"
             self._titled.add(cid)
 
         model_name = payload.get("modelName")

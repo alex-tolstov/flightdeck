@@ -6,7 +6,8 @@ from datetime import datetime, timedelta
 
 from pydantic import computed_field
 
-from flightdeck.models import PhaseState, Run, utcnow
+from flightdeck.merge import checklist_mirrors_phases
+from flightdeck.models import PhaseState, Run, RunState, utcnow
 
 
 class RunView(Run):
@@ -29,14 +30,14 @@ class RunView(Run):
     @computed_field
     @property
     def subtasks_done(self) -> int:
-        if not self.panel:
+        if not self.panel or checklist_mirrors_phases(self.panel.checklist, self.phases):
             return 0
         return sum(1 for item in self.panel.checklist if item.done)
 
     @computed_field
     @property
     def subtasks_total(self) -> int:
-        if not self.panel:
+        if not self.panel or checklist_mirrors_phases(self.panel.checklist, self.phases):
             return 0
         return len(self.panel.checklist)
 
@@ -68,7 +69,11 @@ class RunView(Run):
     @property
     def eta_estimated(self) -> datetime | None:
         """The agent's own ETA, else an estimate from measured finished phase durations."""
-        if self.eta:
+        if self.state not in (RunState.working, RunState.waiting):
+            return None
+        phase_starts = [p.started_at for p in self.phases if p.started_at is not None]
+        mission_start = min(phase_starts) if phase_starts else None
+        if self.eta and (mission_start is None or self.eta >= mission_start):
             return self.eta
         durations: list[timedelta] = []
         for p in self.phases:
