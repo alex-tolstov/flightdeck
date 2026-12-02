@@ -1424,6 +1424,15 @@ button:focus-visible {
   text-align: right;
 }
 
+.quota-tip-hint {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+  font-size: 10px;
+  color: var(--working);
+  line-height: 1.35;
+}
+
 .quota-empty-btn {
   display: inline-flex;
   align-items: center;

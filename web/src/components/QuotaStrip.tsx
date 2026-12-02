@@ -329,6 +329,11 @@ export function QuotaStrip({ quotas, config, nowMs, compact = false }: QuotaStri
                       <span>Updated</span>
                       <span>{formatAge(q.updated_at, nowMs)}</span>
                     </span>
+                    {reset.expired && q.source === "claude_code" ? (
+                      <span className="quota-tip-hint">
+                        Run /usage in Claude Code to refresh cached sub-caps
+                      </span>
+                    ) : null}
                   </span>
                 </span>
               );

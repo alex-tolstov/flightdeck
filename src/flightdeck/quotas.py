@@ -72,6 +72,7 @@ _CLAUDE_KEY_META: dict[str, tuple[str, str, str, str | None]] = {
     "seven_day": ("seven_day", "Claude Weekly", "7d", None),
     "7d": ("seven_day", "Claude Weekly", "7d", None),
     "weekly": ("seven_day", "Claude Weekly", "7d", None),
+    "weekly_all": ("seven_day", "Claude Weekly", "7d", None),
     "seven_day_fable": ("fable", "Claude Fable", "Fable", "fable"),
     "fable": ("fable", "Claude Fable", "Fable", "fable"),
     "weekly_fable": ("fable", "Claude Fable", "Fable", "fable"),
@@ -81,6 +82,27 @@ _CLAUDE_KEY_META: dict[str, tuple[str, str, str, str | None]] = {
     "sonnet": ("sonnet", "Claude Sonnet", "Sonnet", "sonnet"),
     "seven_day_haiku": ("haiku", "Claude Haiku", "Haiku", "haiku"),
 }
+
+_CLAUDE_SKIP_KEYS = frozenset(
+    {
+        "fetchedAtMs",
+        "fetchedAt",
+        "updatedAt",
+        "accountUuid",
+        "utilization",
+        "limits",
+        "extra_usage",
+        "spend",
+        "seven_day_breakdown",
+        "weekly_scoped_shares",
+        "pace",
+        "indicator",
+        "message_limit",
+        "usage_scopes",
+        "member_dashboard_available",
+        "usage_credits_settings_path",
+    }
+)
 
 
 def _claude_bucket_meta(raw_key: str) -> tuple[str, str, str, str | None]:
@@ -109,7 +131,7 @@ def _extract_used_pct(
         val = _as_float(entry)
         if val is None:
             return None, None
-        if fraction_when_unit_interval and 0.0 <= val <= 1.0:
+        if fraction_when_unit_interval and 0.0 < val < 1.0:
             val *= 100.0
         return _clamp_pct(val), None
 
@@ -123,11 +145,10 @@ def _extract_used_pct(
         or _parse_datetime(entry.get("resetAt"))
     )
 
-    used_pct = _as_float(entry.get("used_percentage"))
-    if used_pct is None:
-        used_pct = _as_float(entry.get("usedPercentage"))
-    if used_pct is not None:
-        return _clamp_pct(used_pct), resets_at
+    for pct_key in ("used_percentage", "usedPercentage", "percent"):
+        used_pct = _as_float(entry.get(pct_key))
+        if used_pct is not None:
+            return _clamp_pct(used_pct), resets_at
 
     rem_pct = _as_float(entry.get("remaining_percentage"))
     if rem_pct is None:
@@ -139,11 +160,35 @@ def _extract_used_pct(
     if util is None:
         util = _as_float(entry.get("usage"))
     if util is not None:
-        if 0.0 <= util <= 1.0:
+        if 0.0 < util < 1.0:
             util *= 100.0
         return _clamp_pct(util), resets_at
 
     return None, resets_at
+
+
+def _limit_item_key(item: dict[str, Any]) -> str | None:
+    """Resolve the canonical key for an item inside Claude's ``limits[]`` array."""
+    scope = item.get("scope")
+    if isinstance(scope, dict):
+        model = scope.get("model")
+        if isinstance(model, dict):
+            name = model.get("display_name") or model.get("displayName") or model.get("id")
+            if isinstance(name, str) and name.strip():
+                return name.strip()
+        elif isinstance(model, str) and model.strip():
+            return model.strip()
+        surface = scope.get("surface")
+        if isinstance(surface, str) and surface.strip():
+            return surface.strip()
+    elif isinstance(scope, str) and scope.strip():
+        return scope.strip()
+
+    for field in ("model", "name", "id", "kind"):
+        val = item.get(field)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
 
 
 def parse_claude_statusline_quotas(
@@ -159,13 +204,12 @@ def parse_claude_statusline_quotas(
         return []
 
     out: dict[str, QuotaWindow] = {}
-    for key, value in rate_limits.items():
-        if value is None or key in ("extra_usage",):
-            continue
-        used_pct, resets_at = _extract_used_pct(value, fraction_when_unit_interval=False)
+
+    def _add(raw_key: str, entry: Any) -> None:
+        used_pct, resets_at = _extract_used_pct(entry, fraction_when_unit_interval=False)
         if used_pct is None:
-            continue
-        id_suffix, label, window, scope = _claude_bucket_meta(str(key))
+            return
+        id_suffix, label, window, scope = _claude_bucket_meta(raw_key)
         qid = f"{source}:{id_suffix}"
         out[qid] = QuotaWindow(
             id=qid,
@@ -179,6 +223,20 @@ def parse_claude_statusline_quotas(
             resets_at=resets_at,
             updated_at=now,
         )
+
+    for key, value in rate_limits.items():
+        if value is None or key in _CLAUDE_SKIP_KEYS:
+            continue
+        _add(str(key), value)
+
+    limits = rate_limits.get("limits")
+    if isinstance(limits, list):
+        for item in limits:
+            if isinstance(item, dict):
+                key = _limit_item_key(item)
+                if key:
+                    _add(key, item)
+
     return list(out.values())
 
 
@@ -190,8 +248,10 @@ def parse_claude_cached_quotas(
 ) -> list[QuotaWindow]:
     """Parse ``cachedUsageUtilization`` from ``~/.claude.json`` defensively.
 
-    Handles both map shapes (``utilization: {five_hour: 0.34, seven_day_fable: 0.12}``)
-    and array shapes (``limits: [{kind: 'weekly_scoped', model: 'fable', utilization: 0.2}]``).
+    Handles map shapes (``utilization: {five_hour: 0.34, seven_day: {utilization: 66}}``)
+    and array shapes both at ``cachedUsageUtilization.limits`` and nested under
+    ``cachedUsageUtilization.utilization.limits`` (where Claude Code stores model-scoped
+    buckets like ``scope.model.display_name == "Fable"`` with ``percent``).
     Never reads or touches OAuth credential fields.
     """
     now = now or utcnow()
@@ -229,31 +289,29 @@ def parse_claude_cached_quotas(
             updated_at=fetched_at,
         )
 
+    def _parse_limits_list(items: Any) -> None:
+        if not isinstance(items, list):
+            return
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            key = _limit_item_key(item)
+            if key:
+                _add_bucket(key, item, fraction_default=True)
+
     util = cached.get("utilization")
     if isinstance(util, dict):
         for k, v in util.items():
-            if v is not None:
-                _add_bucket(str(k), v, fraction_default=True)
-
-    limits = cached.get("limits")
-    if isinstance(limits, list):
-        for item in limits:
-            if not isinstance(item, dict):
+            if v is None or k in _CLAUDE_SKIP_KEYS:
                 continue
-            key = (
-                item.get("model")
-                or item.get("scope")
-                or item.get("name")
-                or item.get("id")
-                or item.get("kind")
-            )
-            if isinstance(key, str) and key.strip():
-                _add_bucket(key, item, fraction_default=True)
+            _add_bucket(str(k), v, fraction_default=True)
+        _parse_limits_list(util.get("limits"))
+
+    _parse_limits_list(cached.get("limits"))
 
     # Some builds place five_hour / seven_day / seven_day_fable directly on cachedUsageUtilization.
-    skip = {"fetchedAtMs", "fetchedAt", "updatedAt", "utilization", "limits", "extra_usage"}
     for k, v in cached.items():
-        if k in skip or v is None:
+        if k in _CLAUDE_SKIP_KEYS or v is None:
             continue
         if isinstance(v, (dict, int, float)):
             _add_bucket(str(k), v, fraction_default=True)

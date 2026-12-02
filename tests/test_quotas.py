@@ -74,6 +74,52 @@ def test_parse_claude_cached_quotas_map_and_limits_array() -> None:
     assert quotas["claude_code:fable"].updated_at == now - timedelta(minutes=2)
 
 
+def test_parse_claude_cached_quotas_real_nested_limits_and_skips_spend() -> None:
+    """Regression test for real ~/.claude.json schema with nested utilization.limits[] Fable."""
+    now = datetime(2026, 12, 3, 0, 0, tzinfo=UTC)
+    claude_json = {
+        "cachedUsageUtilization": {
+            "fetchedAtMs": int((now - timedelta(hours=1)).timestamp() * 1000),
+            "utilization": {
+                "five_hour": None,
+                "seven_day": {
+                    "utilization": 66,
+                    "resets_at": "2026-12-05T13:00:00+00:00",
+                },
+                "extra_usage": {"is_enabled": False, "utilization": None},
+                "spend": {"percent": 0, "enabled": False},
+                "limits": [
+                    {
+                        "kind": "weekly_all",
+                        "group": "weekly",
+                        "percent": 66,
+                        "resets_at": "2026-12-05T13:00:00+00:00",
+                        "scope": None,
+                    },
+                    {
+                        "kind": "weekly_scoped",
+                        "group": "weekly",
+                        "percent": 51,
+                        "resets_at": "2026-12-05T13:00:00+00:00",
+                        "scope": {
+                            "model": {"id": None, "display_name": "Fable"},
+                            "surface": None,
+                        },
+                    },
+                ],
+            },
+        }
+    }
+    parsed = parse_claude_cached_quotas(claude_json, source="claude_code", now=now)
+    quotas = {q.id: q for q in parsed}
+    assert set(quotas) == {"claude_code:seven_day", "claude_code:fable"}
+    assert quotas["claude_code:seven_day"].remaining_pct == 34.0
+    assert quotas["claude_code:fable"].label == "Claude Fable"
+    assert quotas["claude_code:fable"].window == "Fable"
+    assert quotas["claude_code:fable"].remaining_pct == 49.0
+    assert quotas["claude_code:fable"].used_pct == 51.0
+
+
 def test_parse_antigravity_statusline_handles_proto3_zero_omission() -> None:
     now = datetime(2026, 12, 3, 0, 0, tzinfo=UTC)
     payload = {
