@@ -53,6 +53,14 @@ def apply_patch(current: Run | None, patch: RunPatch) -> Run:
 
     for field in _SCALAR_FIELDS:
         if field in patch.model_fields_set:
+            # Title precedence: user > agent > passive transcript.
+            if field == "title" and current is not None and current.title:
+                cur_src = current.extra.get("title_source")
+                inc_src = (patch.extra or {}).get("title_source")
+                if cur_src == "user" and inc_src != "user":
+                    continue
+                if cur_src == "agent" and inc_src not in ("user", "agent"):
+                    continue
             setattr(run, field, getattr(patch, field))
 
     if patch.state is not None:
@@ -63,7 +71,11 @@ def apply_patch(current: Run | None, patch: RunPatch) -> Run:
             run.ended_at = None
 
     if patch.phases is not None:
-        run.phases = _merge_phase_list(run.phases, patch.phases, now)
+        # Never let passive transcript phases clobber explicit agent-reported mission phases.
+        incoming_src = (patch.extra or {}).get("phases_source")
+        current_src = run.extra.get("phases_source")
+        if current_src != "agent" or incoming_src == "agent":
+            run.phases = _merge_phase_list(run.phases, patch.phases, now)
     if patch.phase_ops:
         _apply_phase_ops(run, patch, now)
     if patch.models is not None:
@@ -73,7 +85,10 @@ def apply_patch(current: Run | None, patch: RunPatch) -> Run:
     if patch.panel is not None:
         _apply_panel_patch(run, patch.panel, now)
     if patch.extra:
-        run.extra = {**run.extra, **patch.extra}
+        merged_extra = {**run.extra, **patch.extra}
+        if run.extra.get("title_source") == "user" and patch.extra.get("title_source") != "user":
+            merged_extra["title_source"] = "user"
+        run.extra = merged_extra
 
     # Auto-dismiss stale open dialogs when the agent clearly moves on without a reply.
     dialog_explicitly_set = bool(
@@ -194,6 +209,6 @@ def _apply_phase_ops(run: Run, patch: RunPatch, now: datetime) -> None:
                 phase.started_at = now
             if op.state in (PhaseState.done, PhaseState.failed):
                 phase.finished_at = now
-                phase.started_at = phase.started_at or now
-                phase.duration_seconds = _compute_duration(phase.started_at, phase.finished_at)
+                if phase.started_at is not None:
+                    phase.duration_seconds = _compute_duration(phase.started_at, phase.finished_at)
             phase.state = op.state

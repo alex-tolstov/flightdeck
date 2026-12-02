@@ -25,14 +25,16 @@ from flightdeck.artifacts import format_directives_for_agent
 from flightdeck.models import Directive
 
 INSTRUCTIONS = (
-    "Flightdeck shows the user a live dashboard of agent sessions. Keep progress "
-    "clearly split into two levels: `phases` = top-level Mission Phases for the "
-    "overall task (send once at start, then call `phase` when entering each phase "
-    "and `complete_phase` when done so Flightdeck records exact time spent per "
-    "phase); `checklist` = Current Phase Steps (subtasks inside the active phase). "
-    "Also report key `metrics`, `artifacts`, and `eta_minutes`. Use `ask_human` for "
-    "simple confirm/choice/short-text questions that the user can answer directly "
-    "from their dashboard or phone. Never fail a task if the dashboard is offline."
+    "Flightdeck shows the user a live dashboard of agent sessions. Always pass a "
+    "concise 3-6 word `title` summarizing the current goal of the session (and "
+    "update it when the session pivots to a new milestone). Keep progress split "
+    "into two DISTINCT levels: `phases` = top-level Mission Phases for the overall "
+    "task (send once at start, then call `phase` when entering each phase and "
+    "`complete_phase` when done so Flightdeck tracks exact phase durations); "
+    "`checklist` = Current Phase Steps inside the active phase (NEVER repeat "
+    "`phases` inside `checklist`). Only pass `eta_minutes` when you have a real "
+    "estimate. Use `ask_human` for simple confirm/choice/short-text questions. "
+    "Never fail a task if the dashboard is offline."
 )
 
 

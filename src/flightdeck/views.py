@@ -67,15 +67,23 @@ class RunView(Run):
     @computed_field
     @property
     def eta_estimated(self) -> datetime | None:
-        """The agent's own ETA, else an estimate from how long finished phases took."""
+        """The agent's own ETA, else an estimate from measured finished phase durations."""
         if self.eta:
             return self.eta
-        finished = [p for p in self.phases if p.state == PhaseState.done
-                    and p.started_at and p.finished_at]
+        durations: list[timedelta] = []
+        for p in self.phases:
+            if p.state != PhaseState.done:
+                continue
+            if p.duration_seconds is not None and p.duration_seconds >= 15.0:
+                durations.append(timedelta(seconds=p.duration_seconds))
+            elif p.started_at and p.finished_at:
+                delta = p.finished_at - p.started_at
+                if delta.total_seconds() >= 15.0:
+                    durations.append(delta)
         remaining = [p for p in self.phases if p.state != PhaseState.done]
-        if not finished or not remaining:
+        if not durations or not remaining:
             return None
-        avg = sum(((p.finished_at - p.started_at) for p in finished), timedelta()) / len(finished)
+        avg = sum(durations, timedelta()) / len(durations)
         now = utcnow()
         eta = now + avg * (len(remaining) - 1)
         current = remaining[0]

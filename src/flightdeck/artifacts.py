@@ -143,7 +143,9 @@ def format_directives_for_agent(directives: list[Directive]) -> str:
         if d.kind == DirectiveKind.request_status:
             lines.append(
                 "[Flightdeck] The user requested a status update. Call report_progress "
-                "with your current phases, checklist, metrics, ETA, and any blockers."
+                "with a concise 3-6 word `title` summarizing the current session goal, "
+                "top-level `phases`, distinct current-phase `checklist` steps (do not "
+                "repeat `phases`), realistic `eta_minutes` (or omit if unsure), and blockers."
             )
         elif d.kind == DirectiveKind.reply:
             ref = f" (dialog {d.dialog_id})" if d.dialog_id else ""

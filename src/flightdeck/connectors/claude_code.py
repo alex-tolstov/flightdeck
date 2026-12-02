@@ -34,7 +34,6 @@ from flightdeck.connectors.base import Connector
 from flightdeck.models import (
     ArtifactRef,
     ChartPoint,
-    ChecklistItem,
     Event,
     EventLevel,
     IngestBatch,
@@ -97,7 +96,8 @@ class _Session:
     cwd: str | None = None
     branch: str | None = None
     version: str | None = None
-    title: str | None = None
+    custom_title: str | None = None
+    first_prompt: str | None = None
     summary: str | None = None
     first_ts: datetime | None = None
     last_ts: datetime | None = None
@@ -159,8 +159,12 @@ class TranscriptParser:
         kind = entry.get("type")
         if kind == "summary" and isinstance(entry.get("summary"), str):
             s.summary = entry["summary"]
-        elif kind in ("custom-title", "title") and isinstance(entry.get("title"), str):
-            s.title = entry["title"]
+        elif kind in ("custom-title", "title"):
+            ct = entry.get("customTitle") or entry.get("title")
+            if isinstance(ct, str) and ct.strip():
+                s.custom_title = ct.strip()
+        elif isinstance(entry.get("customTitle"), str) and entry["customTitle"].strip():
+            s.custom_title = entry["customTitle"].strip()
         elif kind == "user":
             self._on_user(s, entry)
         elif kind == "assistant":
@@ -173,7 +177,7 @@ class TranscriptParser:
             return
         if isinstance(content, str):
             if not entry.get("isSidechain") and not content.startswith("<"):
-                s.title = s.title or _first_line(content, 80)
+                s.first_prompt = s.first_prompt or _first_line(content, 80)
                 s.log.append(f"> {_first_line(content)}")
                 s.turns += 1
             s.last_kind = "user"
@@ -189,7 +193,7 @@ class TranscriptParser:
                 elif block.get("type") == "text" and not entry.get("isSidechain"):
                     text = block.get("text") or ""
                     if text and not text.startswith("<"):
-                        s.title = s.title or _first_line(text, 80)
+                        s.first_prompt = s.first_prompt or _first_line(text, 80)
                         s.log.append(f"> {_first_line(text)}")
                         s.turns += 1
                     s.last_kind = "user"
@@ -301,11 +305,16 @@ class TranscriptParser:
                 state = status_map.get(str(item.get("status") or ""), PhaseState.todo)
                 prev = prev_by_name.get(name)
                 started = prev.started_at if prev else (
-                    now if state in (PhaseState.active, PhaseState.done) else None
+                    now if state == PhaseState.active else None
                 )
                 finished = (
                     (prev.finished_at or now) if (prev and state == PhaseState.done)
                     else (now if state == PhaseState.done else None)
+                )
+                duration = (
+                    round((finished - started).total_seconds(), 1)
+                    if (started and finished and finished > started)
+                    else (prev.duration_seconds if prev else None)
                 )
                 phases.append(
                     Phase(
@@ -314,6 +323,7 @@ class TranscriptParser:
                         state=state,
                         started_at=started,
                         finished_at=finished,
+                        duration_seconds=duration,
                     )
                 )
             if phases:
@@ -441,7 +451,7 @@ class ClaudeCodeConnector(Connector):
                 "source": self.name,
                 "harness": HARNESS,
                 "harness_version": s.version,
-                "title": s.title or s.summary,
+                "title": s.custom_title or s.summary or s.first_prompt,
                 "project": Path(s.cwd).name if s.cwd else None,
                 "location": Location.local,
                 "host": self.host,
@@ -513,11 +523,6 @@ class ClaudeCodeConnector(Connector):
             fields["metrics"] = metrics
         if s.last_assistant_text:
             fields["summary"] = s.last_assistant_text
-        if s.phases:
-            fields["checklist"] = [
-                ChecklistItem(id=p.id, text=p.name, done=p.state == PhaseState.done)
-                for p in s.phases
-            ]
         if s.artifacts:
             # Cap passive auto-detected artifacts to the 8 most recent (prioritizing HTML).
             arts = list(s.artifacts.values())

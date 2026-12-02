@@ -336,3 +336,109 @@ def test_stale_dialog_auto_dismisses_when_agent_resumes_and_manual_dismiss(tmp_p
         assert body["state"] == "working"
         assert body["has_open_dialog"] is False
         assert body["panel"]["dialog"]["dismissed_reason"] == "timeout"
+
+
+def test_eta_ignores_instant_phases_and_protects_agent_and_user_titles(tmp_path: Path) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from flightdeck.models import Phase, PhaseState
+    from flightdeck.views import RunView
+
+    t0 = datetime(2026, 12, 2, 10, 0, tzinfo=UTC)
+    # Completed phase with 0s duration (retroactive) must NOT yield a bogus <1m ETA
+    r_bogus = apply_patch(
+        None,
+        RunPatch(
+            id="claude_code:eta-1",
+            source="claude_code",
+            state=RunState.working,
+            updated_at=t0,
+            phases=[
+                Phase(
+                    id="p1",
+                    name="Instant",
+                    state=PhaseState.done,
+                    started_at=t0,
+                    finished_at=t0,
+                    duration_seconds=0.0,
+                ),
+                Phase(id="p2", name="Real work", state=PhaseState.active, started_at=t0),
+            ],
+        ),
+    )
+    assert RunView.of(r_bogus).eta_estimated is None
+
+    # Real completed phase (>= 15s) yields a sensible ETA (~20m from now)
+    now = datetime.now(UTC)
+    t_start = now - timedelta(minutes=20)
+    r_real = apply_patch(
+        None,
+        RunPatch(
+            id="claude_code:eta-2",
+            source="claude_code",
+            state=RunState.working,
+            updated_at=now,
+            phases=[
+                Phase(
+                    id="p1",
+                    name="Plan",
+                    state=PhaseState.done,
+                    started_at=t_start,
+                    finished_at=now,
+                    duration_seconds=1200.0,
+                ),
+                Phase(
+                    id="p2",
+                    name="Build",
+                    state=PhaseState.active,
+                    started_at=now,
+                ),
+            ],
+        ),
+    )
+    est = RunView.of(r_real).eta_estimated
+    assert est is not None
+    assert abs((est - (now + timedelta(minutes=20))).total_seconds()) < 5.0
+
+    # Title & mission phases precedence via API: user > agent > passive
+    with _make_client(tmp_path) as client:
+        rid = "claude_code:prec-1"
+        r0 = client.post(
+            "/api/report",
+            json={
+                "run_id": rid,
+                "title": "Job scraper pipeline",
+                "phases": ["Collect", "Rank"],
+                "phase": "Rank",
+            },
+        )
+        assert r0.status_code == 200
+        # Passive TodoWrite hook must NOT clobber agent mission phases
+        client.post(
+            "/api/hooks/claude-code/hook",
+            json={
+                "session_id": "prec-1",
+                "cwd": str(tmp_path),
+                "hook_event_name": "PreToolUse",
+                "tool_name": "TodoWrite",
+                "tool_input": {"todos": [{"content": "Tiny local todo", "status": "in_progress"}]},
+            },
+        )
+        r_after_hook = client.get(f"/api/runs/{rid}").json()
+        assert r_after_hook["title"] == "Job scraper pipeline"
+        assert [p["name"] for p in r_after_hook["phases"]] == ["Collect", "Rank"]
+
+        # User inline rename via POST /api/runs/{id}/title locks title even against agent updates
+        renamed_resp = client.post(
+            f"/api/runs/{rid}/title", json={"title": "Katya Job Search"}
+        )
+        assert renamed_resp.status_code == 200
+        assert renamed_resp.json()["title"] == "Katya Job Search"
+
+        r_agent = client.post(
+            "/api/report",
+            json={"run_id": rid, "title": "Agent trying to rename"},
+        )
+        assert r_agent.status_code == 200
+        r_final = client.get(f"/api/runs/{rid}").json()
+        assert r_final["title"] == "Katya Job Search"

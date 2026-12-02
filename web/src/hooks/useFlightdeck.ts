@@ -46,6 +46,7 @@ export interface FlightdeckState {
   requestStatus: (runId: string) => Promise<boolean>;
   replyToRun: (runId: string, text: string, dialogId?: string | null) => Promise<boolean>;
   dismissDialog: (runId: string, dialogId?: string | null) => Promise<boolean>;
+  renameRun: (runId: string, title: string) => Promise<boolean>;
   sendNote: (runId: string, text: string) => Promise<boolean>;
 }
 
@@ -206,6 +207,25 @@ export function useFlightdeck(): FlightdeckState {
           await postWrite<RunView>(`/api/runs/${encodeURIComponent(runId)}/dialogs/dismiss`, {
             reason: "user_dismissed",
             dialog_id: dialogId ?? null,
+          }),
+        );
+        setRuns((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [postWrite],
+  );
+
+  const renameRun = useCallback(
+    async (runId: string, title: string): Promise<boolean> => {
+      const trimmed = title.trim();
+      if (!trimmed) return false;
+      try {
+        const updated = normalizeRun(
+          await postWrite<RunView>(`/api/runs/${encodeURIComponent(runId)}/title`, {
+            title: trimmed,
           }),
         );
         setRuns((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
@@ -424,6 +444,7 @@ export function useFlightdeck(): FlightdeckState {
     requestStatus,
     replyToRun,
     dismissDialog,
+    renameRun,
     sendNote,
   };
 }

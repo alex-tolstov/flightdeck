@@ -45,6 +45,7 @@ export function App() {
     requestStatus,
     replyToRun,
     dismissDialog,
+    renameRun,
     sendNote,
   } = useFlightdeck();
 
@@ -377,6 +378,7 @@ export function App() {
           onRequestStatus={requestStatus}
           onReply={replyToRun}
           onDismissDialog={dismissDialog}
+          onRename={renameRun}
           onSendNote={sendNote}
         />
       ) : null}

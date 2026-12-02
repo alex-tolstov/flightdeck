@@ -184,10 +184,59 @@ async def test_passive_transcript_extracts_message_todos_metrics_and_artifacts(t
     assert run.panel is not None
     assert run.panel.summary == "Implementation underway."
     assert any(m.label == "Tools" and m.value == "2" for m in (run.panel.metrics or []))
-    assert run.panel.checklist and len(run.panel.checklist) == 2
+    # TodoWrite must NOT be duplicated into panel.checklist (causes duplicate Mission Phases/Steps)
+    assert run.panel.checklist is None
+    # Retroactively completed TodoWrite item must not fabricate 0s duration
+    assert run.phases[0].started_at is None
+    assert run.phases[0].duration_seconds is None
+    assert run.phases[1].started_at is not None
     assert run.panel.artifact_ops and run.panel.artifact_ops[0].label == "plan.md"
     # Subscription / local transcript hides estimated USD cost by default (Q3)
     assert run.cost_usd is None
+
+
+async def test_transcript_summary_and_custom_title_beat_raw_prompt(tmp_path: Path):
+    proj = tmp_path / "projects" / "demo-proj"
+    proj.mkdir(parents=True)
+    f = proj / "sess-title.jsonl"
+    entries = [
+        {
+            "sessionId": "sess-title",
+            "cwd": str(tmp_path),
+            "type": "user",
+            "timestamp": "2026-12-02T08:00:00Z",
+            "message": {"role": "user", "content": "Long messy initial prompt with boilerplate..."},
+        },
+        {
+            "sessionId": "sess-title",
+            "type": "summary",
+            "summary": "GPU shader pipeline refactor",
+        },
+    ]
+    f.write_text("\n".join(json.dumps(e) for e in entries) + "\n", encoding="utf-8")
+
+    conn = ClaudeCodeConnector(
+        "claude_code",
+        {"projects_dir": str(tmp_path / "projects"), "lookback_hours": 24 * 365 * 10},
+        emit=_noop,
+    )
+    batch = await conn.poll()
+    assert batch.runs[0].title == "GPU shader pipeline refactor"
+
+    # Explicit custom-title (/rename) overrides summary
+    with f.open("a", encoding="utf-8") as fh:
+        fh.write(
+            json.dumps(
+                {
+                    "sessionId": "sess-title",
+                    "type": "custom-title",
+                    "customTitle": "Shader v2 launch",
+                }
+            )
+            + "\n"
+        )
+    batch2 = await conn.poll()
+    assert batch2.runs[0].title == "Shader v2 launch"
 
 
 def test_subagent_hooks_and_noisy_tool_filtering(tmp_path: Path):

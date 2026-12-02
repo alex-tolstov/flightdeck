@@ -26,6 +26,7 @@ interface AgentPanelDrawerProps {
   onRequestStatus: (runId: string) => Promise<boolean>;
   onReply: (runId: string, text: string, dialogId?: string | null) => Promise<boolean>;
   onDismissDialog: (runId: string, dialogId?: string | null) => Promise<boolean>;
+  onRename: (runId: string, title: string) => Promise<boolean>;
   onSendNote: (runId: string, text: string) => Promise<boolean>;
 }
 
@@ -129,24 +130,31 @@ export function AgentPanelDrawer({
   onRequestStatus,
   onReply,
   onDismissDialog,
+  onRename,
   onSendNote,
 }: AgentPanelDrawerProps) {
   const [replyText, setReplyText] = useState("");
   const [noteText, setNoteText] = useState("");
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
   const [showAllArtifacts, setShowAllArtifacts] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        if (editingTitle) setEditingTitle(false);
+        else onClose();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, editingTitle]);
 
   useEffect(() => {
     setReplyText("");
     setNoteText("");
+    setEditingTitle(false);
     setShowAllArtifacts(false);
   }, [run.id]);
 
@@ -219,6 +227,21 @@ export function AgentPanelDrawer({
   const isDialogOpen = Boolean(dialog && !dialog.answered_at && !dialog.dismissed_at);
   const isDialogExpired = Boolean(dialog && !dialog.answered_at && dialog.dismissed_at);
 
+  const rawChecklist = panel?.checklist ?? [];
+  const checklistRepeatsPhases =
+    rawChecklist.length > 0 &&
+    rawChecklist.length === run.phases.length &&
+    rawChecklist.every((item, i) => item.text.trim() === run.phases[i]?.name.trim());
+  const distinctChecklist = checklistRepeatsPhases ? [] : rawChecklist;
+
+  const handleSaveTitle = async () => {
+    if (!titleDraft.trim()) return;
+    setBusy("rename");
+    const ok = await onRename(run.id, titleDraft);
+    setBusy(null);
+    if (ok) setEditingTitle(false);
+  };
+
   return (
     <div className="drawer-backdrop" onClick={onClose} role="presentation">
       <aside
@@ -231,12 +254,52 @@ export function AgentPanelDrawer({
         <div className="drawer-header">
           <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flex: 1 }}>
             <span className="dot" style={{ background: st.dot }} />
-            <div style={{ minWidth: 0 }}>
-              <div className="drawer-title mono">{runDisplayName(run)}</div>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              {editingTitle ? (
+                <form
+                  className="inline-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSaveTitle();
+                  }}
+                >
+                  <input
+                    className="text-input"
+                    style={{ padding: "4px 8px", fontSize: 13 }}
+                    value={titleDraft}
+                    onChange={(e) => setTitleDraft(e.target.value)}
+                    autoFocus
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-amber"
+                    style={{ minHeight: 28, padding: "2px 8px", fontSize: 11 }}
+                    disabled={busy === "rename" || !titleDraft.trim()}
+                  >
+                    Save
+                  </button>
+                </form>
+              ) : (
+                <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                  <div className="drawer-title mono">{runDisplayName(run)}</div>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ minHeight: 22, padding: "1px 6px", fontSize: 11 }}
+                    title="Rename session"
+                    onClick={() => {
+                      setTitleDraft(runDisplayName(run));
+                      setEditingTitle(true);
+                    }}
+                  >
+                    ✎
+                  </button>
+                </div>
+              )}
               <div className="drawer-sub mono">
                 <span style={{ color: st.text }}>{st.label}</span>
                 {run.harness ? ` · ${run.harness}` : ""}
-                {` · ${formatDurationMs(elapsedMs)} · ETA ${formatEta(run, nowMs)}`}
+                {` · span ${formatDurationMs(elapsedMs)} · ETA ${formatEta(run, nowMs)}`}
               </div>
             </div>
           </div>
@@ -377,7 +440,7 @@ export function AgentPanelDrawer({
           ) : null}
 
           {/* 1 · MISSION PHASES + 2 · CURRENT PHASE STEPS (2-Tier Hierarchy) */}
-          {run.phases.length > 0 || (panel?.checklist && panel.checklist.length > 0) ? (
+          {run.phases.length > 0 || distinctChecklist.length > 0 ? (
             <section className="tier-box">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                 <span className="label">
@@ -458,8 +521,8 @@ export function AgentPanelDrawer({
                 <div className="hint mono">No top-level mission phases reported yet.</div>
               )}
 
-              {/* Tier 2 nested right inside Mission Phases */}
-              {panel?.checklist && panel.checklist.length > 0 ? (
+              {/* Tier 2 nested right inside Mission Phases (only when distinct from phases) */}
+              {distinctChecklist.length > 0 ? (
                 <div className="subtier-box">
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                     <span className="label" style={{ color: "var(--working)" }}>
@@ -467,11 +530,11 @@ export function AgentPanelDrawer({
                       {run.current_phase_name ? ` · ${run.current_phase_name}` : ""}
                     </span>
                     <span className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
-                      {run.subtasks_done}/{run.subtasks_total} done
+                      {distinctChecklist.filter((c) => c.done).length}/{distinctChecklist.length} done
                     </span>
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                    {panel.checklist.map((item) => (
+                    {distinctChecklist.map((item) => (
                       <div key={item.id} className="checklist-row">
                         <span
                           className="mono"

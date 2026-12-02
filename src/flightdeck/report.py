@@ -96,17 +96,18 @@ def build_patch(report: ProgressReport, run: Run | None, *, source: str) -> RunP
         if key and (idx := _find(phases, key)) is not None:
             phases[idx].state = state
             phases[idx].finished_at = now
-            phases[idx].started_at = phases[idx].started_at or now
-            phases[idx].duration_seconds = max(
-                0.0, round((now - phases[idx].started_at).total_seconds(), 1)
-            )
+            if phases[idx].started_at is not None:
+                elapsed = (now - phases[idx].started_at).total_seconds()
+                phases[idx].duration_seconds = max(0.0, round(elapsed, 1))
 
     fields: dict = {"id": run_id, "updated_at": now}
+    extra: dict = {}
     if run is None:
         fields |= {"source": source, "location": Location.local, "cwd": report.cwd,
                    "state": RunState.working}
     if phases or report.phases is not None:
         fields["phases"] = phases
+        extra["phases_source"] = "agent"
     if report.eta is not None:
         fields["eta"] = report.eta
     elif report.eta_minutes is not None:
@@ -114,6 +115,10 @@ def build_patch(report: ProgressReport, run: Run | None, *, source: str) -> RunP
     for name in ("harness", "title", "message", "state"):
         if (value := getattr(report, name)) is not None:
             fields[name] = value
+    if report.title is not None:
+        extra["title_source"] = "agent"
+    if extra:
+        fields["extra"] = extra
     if report.panel is not None:
         fields["panel"] = report.panel
         if (

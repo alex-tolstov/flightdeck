@@ -374,6 +374,21 @@ class Hub:
         assert updated is not None
         return updated
 
+    async def rename_run(self, run_id: str, title: str) -> Run:
+        run = await self.store.get_run(run_id)
+        if run is None:
+            raise KeyError(run_id)
+        patch = RunPatch(
+            id=run_id,
+            title=title.strip()[:120],
+            extra={"title_source": "user"},
+            updated_at=utcnow(),
+        )
+        await self.ingest(IngestBatch(runs=[patch]), origin="ui")
+        updated = await self.store.get_run(run_id)
+        assert updated is not None
+        return updated
+
     async def wait_for_dialog_reply(
         self,
         run_id: str,

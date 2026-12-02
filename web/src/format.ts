@@ -178,16 +178,22 @@ export function normalizeRun(raw: Partial<RunView> & { id: string }): RunView {
 
   let etaEstimated = raw.eta_estimated ?? raw.eta ?? null;
   if (!etaEstimated && phases.length > 0) {
-    const finished = phases.filter(
-      (p) => p.state === "done" && p.started_at && p.finished_at,
-    );
+    const durations = phases
+      .filter((p) => p.state === "done")
+      .map((p) => {
+        if (typeof p.duration_seconds === "number" && p.duration_seconds >= 15) {
+          return p.duration_seconds * 1000;
+        }
+        if (p.started_at && p.finished_at) {
+          const d = Date.parse(p.finished_at) - Date.parse(p.started_at);
+          return d >= 15_000 ? d : 0;
+        }
+        return 0;
+      })
+      .filter((d) => d > 0);
     const remaining = phases.filter((p) => p.state !== "done");
-    if (finished.length > 0 && remaining.length > 0) {
-      const avgMs =
-        finished.reduce(
-          (sum, p) => sum + (Date.parse(p.finished_at!) - Date.parse(p.started_at!)),
-          0,
-        ) / finished.length;
+    if (durations.length > 0 && remaining.length > 0) {
+      const avgMs = durations.reduce((sum, d) => sum + d, 0) / durations.length;
       const nowMs = Date.now();
       let etaMs = nowMs + avgMs * (remaining.length - 1);
       const cur = remaining[0];
@@ -328,7 +334,12 @@ export function formatEta(run: RunView, nowMs: number): string {
   const target = run.eta_estimated || run.eta;
   if (!target) return run.state === "waiting" ? "awaiting reply" : "—";
   const diff = Date.parse(target) - nowMs;
-  if (diff <= 0) return "<1m";
+  if (diff <= 0) {
+    const lateMs = -diff;
+    if (lateMs < 60_000) return "<1m";
+    if (lateMs < 2 * 3600_000) return `overdue ${formatDurationMs(lateMs)}`;
+    return "—";
+  }
   const dur = formatDurationMs(diff);
   if (run.state === "waiting") return `~${dur} after reply`;
   return run.eta ? dur : `~${dur}`;

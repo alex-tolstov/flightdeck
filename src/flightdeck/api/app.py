@@ -60,6 +60,10 @@ class DialogDismiss(BaseModel):
     dialog_id: str | None = None
 
 
+class TitleUpdate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.load()
     engine = make_engine(settings.server.database_url)
@@ -219,6 +223,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             updated = await hub.dismiss_dialog(
                 run_id, reason=body.reason, dialog_id=body.dialog_id
             )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="run not found") from exc
+        return RunView.of(updated)
+
+    @api.post("/runs/{run_id}/title", response_model=RunView, dependencies=write,
+              summary="Rename a run with a user-chosen title")
+    async def rename_run(run_id: str, body: TitleUpdate) -> RunView:
+        try:
+            updated = await hub.rename_run(run_id, body.title)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="run not found") from exc
         return RunView.of(updated)
