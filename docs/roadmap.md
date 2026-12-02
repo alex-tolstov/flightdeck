@@ -17,29 +17,30 @@
 - [x] Frontend v1 per `docs/design.md`: React 19 + TypeScript + Vite 6, PWA
       manifest, SSE live updates, agent cards, provider panel, event feed,
       command palette, mobile layout
-- [x] Tests (34), ruff, full-stack CI workflow (Python + Web), multi-stage
+- [x] Tests (38), ruff, full-stack CI workflow (Python + Web), multi-stage
       Dockerfile, docker-compose, ADR 018 spec
 - [x] ADR 018 Per-Agent Panels: typed `RunPanel` / `PanelPatch`, slide-over
       `AgentPanelDrawer` with SVG graphs, subtasks, interactive dialog reply &
       new-tab artifact serving (`/api/runs/{id}/artifacts/{aid}`)
 - [x] Bidirectional agent communication: `directives` queue, hook context
-      injection (Antigravity + Claude Code), upgraded MCP (`report_progress` +
-      `ask_human`), unified fail-open `flightdeck hook <harness>` CLI bridge &
-      `flightdeck setup-agents` rule generator
-- [x] **Antigravity (`agy`)** connector (hooks + `update_steps` phases +
-      auto-artifact registration + optional `ConversationService` polling)
+      injection (Antigravity + Claude Code + Codex + Gemini CLI), upgraded MCP
+      (`report_progress` + `ask_human`), stdlib fast `scripts/hook_bridge.py` &
+      `flightdeck setup-agents`
+- [x] Real harnesses: **Claude Code** (enriched passive transcripts + HTTP
+      hooks), **Antigravity (`agy`)** (dogfooded in `.agents/`), **Codex CLI**,
+      **Gemini CLI** + approximate multi-provider cost estimator (`pricing.py`)
 - [x] Convenience local scripts (`scripts/run_backend.sh`,
-      `scripts/run_frontend.sh`, `scripts/serve-tailscale.sh`) and `.env`
-      auto-loading
+      `scripts/run_frontend.sh`, `scripts/serve-tailscale.sh`,
+      `scripts/setup_live_hooks.sh`), `.env` auto-loading, and
+      `flightdeck purge`
 
-### Next (Iteration 3 — More Real Harnesses & Live Polish)
+### Next (Iteration 4 — Live Tuning, Typegen & Mobile Polish)
 
-- [ ] Real harnesses: **Codex CLI**, **Gemini CLI**
-- [ ] **Google Gemini** provider usage/cost (hybrid local transcripts + pricing
-      / optional Cloud Monitoring)
 - [ ] Generate TypeScript types from `/openapi.json` & add frontend tests
-- [ ] Verify Anthropic and Moonshot connectors against live keys & verify local
-      laptop + Tailscale mobile PWA experience
+- [ ] Verify Anthropic and Moonshot connectors against live keys in `.env`
+- [ ] Verify Tailscale mobile PWA experience end-to-end (phone notifications /
+      interactive `ask_human` reply)
+- [ ] Optional GCP Cloud Monitoring connector for Google AI Studio quotas
 
 ### Later in phase 1
 

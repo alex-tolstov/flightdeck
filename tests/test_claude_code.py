@@ -122,3 +122,68 @@ def test_hooks_settings_shape():
     handler = s["hooks"]["Notification"][0]["hooks"][0]
     assert handler["type"] == "http"
     assert handler["allowedEnvVars"] == ["FLIGHTDECK_INGEST_TOKEN"]
+
+
+async def test_passive_transcript_extracts_message_todos_metrics_and_artifacts(tmp_path: Path):
+    proj = tmp_path / "projects" / "demo-proj"
+    proj.mkdir(parents=True)
+    f = proj / "sess-rich.jsonl"
+    entries = [
+        {
+            "sessionId": "sess-rich",
+            "cwd": str(tmp_path),
+            "type": "user",
+            "timestamp": "2026-12-02T08:00:00Z",
+            "message": {"role": "user", "content": "Build onboarding"},
+        },
+        {
+            "sessionId": "sess-rich",
+            "cwd": str(tmp_path),
+            "type": "assistant",
+            "timestamp": "2026-12-02T08:01:00Z",
+            "message": {
+                "id": "m1",
+                "model": "claude-opus-5-5",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "name": "TodoWrite",
+                        "input": {
+                            "todos": [
+                                {"content": "Design", "status": "completed"},
+                                {"content": "Implement", "status": "in_progress"},
+                            ]
+                        },
+                    },
+                    {
+                        "type": "tool_use",
+                        "name": "Write",
+                        "input": {"file_path": str(tmp_path / "plan.md")},
+                    },
+                    {"type": "text", "text": "Implementation underway."},
+                ],
+                "usage": {"input_tokens": 1000, "output_tokens": 500},
+            },
+        },
+    ]
+    f.write_text("\n".join(json.dumps(e) for e in entries) + "\n", encoding="utf-8")
+
+    conn = ClaudeCodeConnector(
+        "claude_code",
+        {"projects_dir": str(tmp_path / "projects"), "lookback_hours": 24 * 365 * 10},
+        emit=_noop,
+    )
+    batch = await conn.poll()
+    assert len(batch.runs) == 1
+    run = batch.runs[0]
+    assert run.message == "Implementation underway."
+    assert [(p.name, p.state) for p in run.phases] == [
+        ("Design", PhaseState.done),
+        ("Implement", PhaseState.active),
+    ]
+    assert run.panel is not None
+    assert run.panel.summary == "Implementation underway."
+    assert any(m.label == "Tools" and m.value == "2" for m in (run.panel.metrics or []))
+    assert run.panel.checklist and len(run.panel.checklist) == 2
+    assert run.panel.artifact_ops and run.panel.artifact_ops[0].label == "plan.md"
+    assert run.cost_usd is not None and run.cost_usd > 0

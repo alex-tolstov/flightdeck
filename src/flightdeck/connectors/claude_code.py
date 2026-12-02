@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -31,11 +32,18 @@ from fastapi import APIRouter, Request
 from flightdeck.artifacts import format_directives_for_agent
 from flightdeck.connectors.base import Connector
 from flightdeck.models import (
+    ArtifactRef,
+    ChartPoint,
+    ChecklistItem,
     Event,
     EventLevel,
     IngestBatch,
     Location,
     ModelUse,
+    PanelChart,
+    PanelMetric,
+    PanelPatch,
+    PanelTone,
     Phase,
     PhaseOp,
     PhaseState,
@@ -44,10 +52,16 @@ from flightdeck.models import (
     Usage,
     utcnow,
 )
+from flightdeck.pricing import estimate_models_cost_usd, estimate_tokens_cost_usd
 from flightdeck.providers import infer_provider
 
 HARNESS = "Claude Code"
 _SKIP_MODELS = {"<synthetic>", ""}
+_ARTIFACT_EXTS = {".html", ".htm", ".md", ".markdown"}
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:48] or "item"
 
 
 def _parse_ts(value: Any) -> datetime | None:
@@ -87,6 +101,14 @@ class _Session:
     last_ts: datetime | None = None
     last_kind: str | None = None  # "user", "assistant", "tool_result"
     last_stop_reason: str | None = None
+    last_message: str | None = None
+    last_assistant_text: str | None = None
+    turns: int = 0
+    tool_calls: int = 0
+    tool_errors: int = 0
+    subagent_calls: int = 0
+    phases: list[Phase] = field(default_factory=list)
+    artifacts: dict[str, ArtifactRef] = field(default_factory=dict)
     models: dict[tuple[str, str], ModelUse] = field(default_factory=dict)
     seen_messages: set[str] = field(default_factory=set)
     hourly: dict[tuple[str, datetime], list[int]] = field(default_factory=dict)
@@ -151,6 +173,7 @@ class TranscriptParser:
             if not entry.get("isSidechain") and not content.startswith("<"):
                 s.title = s.title or _first_line(content, 80)
                 s.log.append(f"> {_first_line(content)}")
+                s.turns += 1
             s.last_kind = "user"
         elif isinstance(content, list):
             for block in content:
@@ -159,30 +182,46 @@ class TranscriptParser:
                 if block.get("type") == "tool_result":
                     s.last_kind = "tool_result"
                     if block.get("is_error"):
+                        s.tool_errors += 1
                         s.log.append("✗ tool error")
                 elif block.get("type") == "text" and not entry.get("isSidechain"):
                     text = block.get("text") or ""
                     if text and not text.startswith("<"):
                         s.title = s.title or _first_line(text, 80)
                         s.log.append(f"> {_first_line(text)}")
+                        s.turns += 1
                     s.last_kind = "user"
 
     def _on_assistant(self, s: _Session, entry: dict[str, Any], ts: datetime | None) -> None:
         message = entry.get("message") or {}
+        model = message.get("model")
+        is_synthetic = isinstance(model, str) and model in _SKIP_MODELS
         s.last_kind = "assistant"
         s.last_stop_reason = message.get("stop_reason") or s.last_stop_reason
+        if entry.get("isSidechain"):
+            s.subagent_calls += 1
         for block in message.get("content") or []:
             if not isinstance(block, dict):
                 continue
             if block.get("type") == "text" and block.get("text"):
-                s.log.append(_first_line(block["text"]))
+                line = _first_line(block["text"])
+                s.log.append(line)
+                if not is_synthetic and not entry.get("isSidechain") and line:
+                    s.last_message = line
+                    s.last_assistant_text = block["text"].strip()[:420]
             elif block.get("type") == "tool_use":
-                s.log.append(f"→ {_summarize_tool(block.get('name', 'tool'), block.get('input'))}")
+                tool_name = str(block.get("name") or "tool")
+                tool_input = block.get("input")
+                summary = _summarize_tool(tool_name, tool_input)
+                s.log.append(f"→ {summary}")
+                s.tool_calls += 1
+                if not is_synthetic and not entry.get("isSidechain"):
+                    s.last_message = summary
+                self._extract_tool_panel_data(s, tool_name, tool_input, ts)
         s.log = s.log[-12:]
 
-        model = message.get("model")
         usage = message.get("usage")
-        if not isinstance(model, str) or model in _SKIP_MODELS or not isinstance(usage, dict):
+        if not isinstance(model, str) or is_synthetic or not isinstance(usage, dict):
             return
         # One API response is written as several lines (one per content block),
         # each repeating the same usage, so count each message id once.
@@ -215,6 +254,76 @@ class TranscriptParser:
                 bucket[i] += n
             bucket[4] += 1
             self.dirty_hours.add((s.session_id, model, hour))
+
+    @staticmethod
+    def _extract_tool_panel_data(
+        s: _Session, tool_name: str, tool_input: Any, ts: datetime | None
+    ) -> None:
+        if not isinstance(tool_input, dict):
+            return
+        now = ts or utcnow()
+        if tool_name == "TodoWrite" and isinstance(tool_input.get("todos"), list):
+            status_map = {
+                "in_progress": PhaseState.active,
+                "completed": PhaseState.done,
+                "pending": PhaseState.todo,
+            }
+            prev_by_name = {p.name: p for p in s.phases}
+            phases: list[Phase] = []
+            for i, item in enumerate(tool_input["todos"]):
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("content") or f"Step {i + 1}")
+                state = status_map.get(str(item.get("status") or ""), PhaseState.todo)
+                prev = prev_by_name.get(name)
+                started = prev.started_at if prev else (
+                    now if state in (PhaseState.active, PhaseState.done) else None
+                )
+                finished = (
+                    (prev.finished_at or now) if (prev and state == PhaseState.done)
+                    else (now if state == PhaseState.done else None)
+                )
+                phases.append(
+                    Phase(
+                        id=str(item.get("id") or _slug(name)),
+                        name=name,
+                        state=state,
+                        started_at=started,
+                        finished_at=finished,
+                    )
+                )
+            if phases:
+                s.phases = phases
+        elif tool_name == "TaskCreate":
+            subject = tool_input.get("subject")
+            if isinstance(subject, str) and subject.strip():
+                pid = str(tool_input.get("taskId") or len(s.phases) + 1)
+                s.phases.append(Phase(id=pid, name=subject.strip(), state=PhaseState.todo))
+        elif tool_name == "TaskUpdate":
+            tid = str(
+                tool_input.get("taskId") or tool_input.get("task_id") or tool_input.get("id") or ""
+            )
+            status = {
+                "in_progress": PhaseState.active,
+                "completed": PhaseState.done,
+                "pending": PhaseState.todo,
+            }.get(str(tool_input.get("status") or ""))
+            if tid and status:
+                for p in s.phases:
+                    if p.id == tid:
+                        if status == PhaseState.active and p.started_at is None:
+                            p.started_at = now
+                        if status == PhaseState.done:
+                            p.started_at = p.started_at or now
+                            p.finished_at = now
+                        p.state = status
+                        break
+        elif tool_name == "Write":
+            fp = tool_input.get("file_path")
+            if isinstance(fp, str) and Path(fp).suffix.lower() in _ARTIFACT_EXTS:
+                p = Path(fp)
+                aid = f"file-{_slug(p.name)}"
+                s.artifacts[aid] = ArtifactRef(id=aid, label=p.name, kind="file", target=fp)
 
 
 class ClaudeCodeConnector(Connector):
@@ -301,6 +410,7 @@ class ClaudeCodeConnector(Connector):
             if not s.dirty and (state is None or self._last_state.get(s.session_id) == state):
                 continue
             s.dirty = False
+            models = list(s.models.values())
             patch: dict[str, Any] = {
                 "id": self.run_id(s.session_id),
                 "source": self.name,
@@ -312,7 +422,8 @@ class ClaudeCodeConnector(Connector):
                 "host": self.host,
                 "cwd": s.cwd,
                 "branch": s.branch,
-                "models": list(s.models.values()),
+                "models": models,
+                "cost_usd": estimate_models_cost_usd(models),
                 "log_tail": s.log[-8:],
                 "updated_at": s.last_ts or now,
             }
@@ -321,6 +432,13 @@ class ClaudeCodeConnector(Connector):
             if state is not None:
                 patch["state"] = state
                 self._last_state[s.session_id] = state
+            if not hooked and s.last_message:
+                patch["message"] = s.last_message
+            if not hooked and s.phases:
+                patch["phases"] = s.phases
+            panel = self._build_transcript_panel(s)
+            if panel is not None:
+                patch["panel"] = panel
             batch.runs.append(RunPatch(**patch))
 
         if self.emit_usage:
@@ -339,8 +457,61 @@ class ClaudeCodeConnector(Connector):
                     provider=infer_provider(model, self.option("model_providers")) or "unknown",
                     model=model, bucket_start=hour, bucket_width="1h", source=self.name,
                     input_tokens=inp, output_tokens=out, cache_read_tokens=cr,
-                    cache_write_tokens=cw, requests=req))
+                    cache_write_tokens=cw, requests=req,
+                    cost_usd=estimate_tokens_cost_usd(
+                        model,
+                        input_tokens=inp,
+                        output_tokens=out,
+                        cache_read_tokens=cr,
+                        cache_write_tokens=cw,
+                    )))
         return batch
+
+    @staticmethod
+    def _build_transcript_panel(s: _Session) -> PanelPatch | None:
+        metrics: list[PanelMetric] = []
+        if s.turns:
+            metrics.append(PanelMetric(label="Turns", value=str(s.turns)))
+        if s.tool_calls:
+            metrics.append(PanelMetric(label="Tools", value=str(s.tool_calls)))
+        if s.subagent_calls:
+            metrics.append(PanelMetric(label="Subagents", value=str(s.subagent_calls)))
+        if s.tool_errors:
+            metrics.append(
+                PanelMetric(label="Tool errors", value=str(s.tool_errors), tone=PanelTone.caution)
+            )
+
+        fields: dict[str, Any] = {}
+        if metrics:
+            fields["metrics"] = metrics
+        if s.last_assistant_text:
+            fields["summary"] = s.last_assistant_text
+        if s.phases:
+            fields["checklist"] = [
+                ChecklistItem(id=p.id, text=p.name, done=p.state == PhaseState.done)
+                for p in s.phases
+            ]
+        if s.artifacts:
+            fields["artifact_ops"] = list(s.artifacts.values())
+
+        by_hour: dict[datetime, int] = defaultdict(int)
+        for (_, hour), nums in s.hourly.items():
+            by_hour[hour] += nums[0] + nums[1] + nums[2] + nums[3]
+        if len(by_hour) >= 2:
+            points = [
+                ChartPoint(label=hour.strftime("%H:%M"), value=round(tok / 1000.0, 1))
+                for hour, tok in sorted(by_hour.items())[-8:]
+            ]
+            fields["charts"] = [
+                PanelChart(
+                    id="transcript-hourly-tokens",
+                    title="Token activity (UTC)",
+                    kind="sparkline",
+                    unit="K",
+                    points=points,
+                )
+            ]
+        return PanelPatch(**fields) if fields else None
 
     # -- push ---------------------------------------------------------------
 

@@ -38,6 +38,8 @@ flightdeck = "flightdeck.cli:main"
 [project.entry-points."flightdeck.connectors"]
 claude_code = "flightdeck.connectors.claude_code:ClaudeCodeConnector"
 antigravity = "flightdeck.connectors.antigravity:AntigravityConnector"
+codex = "flightdeck.connectors.codex:CodexConnector"
+gemini_cli = "flightdeck.connectors.gemini_cli:GeminiCLIConnector"
 anthropic = "flightdeck.connectors.anthropic:AnthropicUsageConnector"
 moonshot = "flightdeck.connectors.moonshot:MoonshotConnector"
 demo = "flightdeck.connectors.demo:DemoConnector"

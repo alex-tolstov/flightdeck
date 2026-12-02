@@ -23,6 +23,8 @@ from flightdeck.bus import Bus
 from flightdeck.config import Settings
 from flightdeck.connectors.antigravity import AntigravityConnector
 from flightdeck.connectors.claude_code import ClaudeCodeConnector
+from flightdeck.connectors.codex import CodexConnector
+from flightdeck.connectors.gemini_cli import GeminiCLIConnector
 from flightdeck.db import create_schema, make_engine, make_sessionmaker
 from flightdeck.hub import Hub, IngestResult, Period, UsageSummary
 from flightdeck.models import (
@@ -242,22 +244,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api)
 
     # Push connectors get their own routes, e.g. /api/connectors/claude_code/hook.
-    claude_alias_taken = False
-    agy_alias_taken = False
+    aliases: dict[type, tuple[str, bool]] = {
+        ClaudeCodeConnector: ("/api/hooks/claude-code", False),
+        AntigravityConnector: ("/api/hooks/antigravity", False),
+        CodexConnector: ("/api/hooks/codex", False),
+        GeminiCLIConnector: ("/api/hooks/gemini-cli", False),
+    }
     for connector in connectors:
         if not connector.is_push:
             continue
         app.include_router(connector.router(), prefix=f"/api/connectors/{connector.name}",
                            dependencies=write, tags=[f"connector:{connector.name}"])
-        if isinstance(connector, ClaudeCodeConnector) and not claude_alias_taken:
-            # A short, stable path for the first Claude Code connector's hooks.
-            app.include_router(connector.router(), prefix="/api/hooks/claude-code",
-                               dependencies=write, include_in_schema=False)
-            claude_alias_taken = True
-        if isinstance(connector, AntigravityConnector) and not agy_alias_taken:
-            app.include_router(connector.router(), prefix="/api/hooks/antigravity",
-                               dependencies=write, include_in_schema=False)
-            agy_alias_taken = True
+        for cls, (path, taken) in list(aliases.items()):
+            if isinstance(connector, cls) and not taken:
+                app.include_router(connector.router(), prefix=path,
+                                   dependencies=write, include_in_schema=False)
+                aliases[cls] = (path, True)
 
     web_dir = settings.server.web_dir
     if web_dir and Path(web_dir).is_dir():

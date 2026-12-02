@@ -280,3 +280,37 @@ class Store:
                     d.status = DirectiveStatus.expired
                 out.append(d)
             return out
+
+    async def purge(self, *, source: str | None = None) -> dict[str, int]:
+        """Delete stored rows for one source (e.g. ``demo``) or all sources."""
+        counts: dict[str, int] = {}
+        async with self._sessions() as s, s.begin():
+            if source is None:
+                for label, model in (
+                    ("runs", RunRow),
+                    ("events", EventRow),
+                    ("usage", UsageRow),
+                    ("balances", BalanceRow),
+                    ("directives", DirectiveRow),
+                ):
+                    res = await s.execute(delete(model))
+                    counts[label] = res.rowcount or 0
+            else:
+                run_ids = (
+                    await s.scalars(select(RunRow.id).where(RunRow.source == source))
+                ).all()
+                res_d = (
+                    await s.execute(delete(DirectiveRow).where(DirectiveRow.run_id.in_(run_ids)))
+                    if run_ids
+                    else None
+                )
+                counts["directives"] = (res_d.rowcount or 0) if res_d else 0
+                for label, model in (
+                    ("runs", RunRow),
+                    ("events", EventRow),
+                    ("usage", UsageRow),
+                    ("balances", BalanceRow),
+                ):
+                    res = await s.execute(delete(model).where(model.source == source))
+                    counts[label] = res.rowcount or 0
+        return counts

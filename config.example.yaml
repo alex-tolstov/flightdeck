@@ -27,6 +27,16 @@ connectors:
   - type: antigravity
     enabled: true
 
+  # Local OpenAI Codex CLI sessions (`~/.codex/sessions`) + hooks.
+  - type: codex
+    enabled: true
+    emit_usage: true
+
+  # Local Google Gemini CLI sessions (`~/.gemini/tmp/*/chats`) + Google usage.
+  - type: gemini_cli
+    enabled: true
+    emit_usage: true
+
   # Anthropic organisation usage and cost (platform.claude.com). Needs an Admin key.
   - type: anthropic
     enabled: false

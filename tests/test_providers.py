@@ -1,4 +1,5 @@
 import json
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -6,6 +7,7 @@ import pytest
 from flightdeck.connectors.anthropic import AnthropicUsageConnector
 from flightdeck.connectors.base import ConnectorError
 from flightdeck.connectors.moonshot import MoonshotConnector
+from flightdeck.models import utcnow
 from flightdeck.providers import infer_provider
 
 
@@ -23,6 +25,11 @@ def test_infer_provider():
 
 async def test_anthropic_usage_and_cost():
     calls = []
+    today = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    yesterday = today - timedelta(days=1)
+    d1 = yesterday.strftime("%Y-%m-%dT00:00:00Z")
+    d2 = today.strftime("%Y-%m-%dT00:00:00Z")
+    d3 = (today + timedelta(days=1)).strftime("%Y-%m-%dT00:00:00Z")
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(request)
@@ -30,7 +37,7 @@ async def test_anthropic_usage_and_cost():
         if request.url.path.endswith("/usage_report/messages"):
             assert request.url.params["bucket_width"] == "1d"
             page = request.url.params.get("page")
-            day = "2026-11-24T00:00:00Z" if page is None else "2026-11-25T00:00:00Z"
+            day = d1 if page is None else d2
             return httpx.Response(200, json={
                 "data": [{"starting_at": day, "ending_at": day, "results": [{
                     "model": "claude-opus-5-5", "uncached_input_tokens": 100,
@@ -41,7 +48,7 @@ async def test_anthropic_usage_and_cost():
         assert request.url.path.endswith("/analytics/cost")
         assert request.headers["anthropic-beta"].startswith("analytics-usage-cost")
         return httpx.Response(200, json={"data": [
-            {"starting_at": "2026-11-25T00:00:00Z", "ending_at": "2026-11-26T00:00:00Z",
+            {"starting_at": d2, "ending_at": d3,
              "group": {"model": "claude-opus-5-5"},
              "cost": {"currency": "USD", "amount": "1250.000000", "list_amount": "1500"}}],
             "has_more": False})
@@ -50,9 +57,10 @@ async def test_anthropic_usage_and_cost():
     c = AnthropicUsageConnector("anthropic", {"admin_key": "sk-ant-admin-test",
                                               "monthly_limit_usd": 100}, emit=_noop, http=http)
     batch = await c.poll()
-    by_day = {u.bucket_start.day: u for u in batch.usage}
-    assert by_day[24].input_tokens == 100 and by_day[24].cache_write_tokens == 12
-    assert by_day[25].cost_usd == pytest.approx(12.5)
+    by_day = {u.bucket_start.date(): u for u in batch.usage}
+    assert by_day[yesterday.date()].input_tokens == 100
+    assert by_day[yesterday.date()].cache_write_tokens == 12
+    assert by_day[today.date()].cost_usd == pytest.approx(12.5)
     limit = batch.balances[0]
     assert (limit.kind, limit.limit) == ("limit", 100.0)
     assert len(calls) == 3  # two usage pages and one cost page

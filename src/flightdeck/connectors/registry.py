@@ -12,14 +12,18 @@ def _builtins() -> dict[str, type[Connector]]:
     from flightdeck.connectors.anthropic import AnthropicUsageConnector
     from flightdeck.connectors.antigravity import AntigravityConnector
     from flightdeck.connectors.claude_code import ClaudeCodeConnector
+    from flightdeck.connectors.codex import CodexConnector
     from flightdeck.connectors.demo import DemoConnector
+    from flightdeck.connectors.gemini_cli import GeminiCLIConnector
     from flightdeck.connectors.moonshot import MoonshotConnector
 
     classes = [
         AnthropicUsageConnector,
         AntigravityConnector,
         ClaudeCodeConnector,
+        CodexConnector,
         DemoConnector,
+        GeminiCLIConnector,
         MoonshotConnector,
     ]
     return {cls.type: cls for cls in classes}
