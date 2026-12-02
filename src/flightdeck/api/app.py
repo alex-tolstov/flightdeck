@@ -41,6 +41,7 @@ from flightdeck.models import (
 from flightdeck.report import ProgressReport, build_patch
 from flightdeck.runner import Runner, build_connectors
 from flightdeck.store import Store
+from flightdeck.sysinfo import SystemMetrics
 from flightdeck.views import RunView
 
 
@@ -77,9 +78,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await create_schema(engine)
         await runner.start()
+        system_stop = asyncio.Event()
+
+        async def _system_loop() -> None:
+            while not system_stop.is_set():
+                try:
+                    await hub.sample_system(publish=True)
+                except Exception:
+                    pass
+                try:
+                    await asyncio.wait_for(system_stop.wait(), timeout=10.0)
+                except TimeoutError:
+                    continue
+
+        system_task = asyncio.create_task(_system_loop(), name="flightdeck-system-sampler")
         try:
             yield
         finally:
+            system_stop.set()
+            system_task.cancel()
+            try:
+                await system_task
+            except asyncio.CancelledError:
+                pass
             await runner.stop()
             await engine.dispose()
 
@@ -144,6 +165,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @api.get("/quotas", response_model=list[QuotaWindow])
     async def quotas() -> list[QuotaWindow]:
         return await store.list_quotas()
+
+    @api.get("/system", response_model=SystemMetrics)
+    async def system_metrics() -> SystemMetrics:
+        return await hub.get_system()
 
     @api.get("/alerts", response_model=list[Alert])
     async def alerts() -> list[Alert]:

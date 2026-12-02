@@ -31,6 +31,7 @@ from flightdeck.models import (
     utcnow,
 )
 from flightdeck.store import Store
+from flightdeck.sysinfo import SystemMetrics, SystemSampler
 from flightdeck.views import RunView
 
 Period = Literal["today", "7d", "30d"]
@@ -103,6 +104,22 @@ class Hub:
         self._lock = asyncio.Lock()
         self._last_alert_ids: tuple[str, ...] = ()
         self._dialog_waiters: dict[tuple[str, str], asyncio.Event] = {}
+        self.system_sampler = SystemSampler()
+        self.latest_system: SystemMetrics | None = None
+
+    async def sample_system(self, *, publish: bool = True) -> SystemMetrics:
+        metrics = await asyncio.to_thread(self.system_sampler.sample)
+        self.latest_system = metrics
+        if publish:
+            self.bus.publish("system.updated", metrics.model_dump(mode="json"))
+        return metrics
+
+    async def get_system(self) -> SystemMetrics:
+        if self.latest_system is None or (
+            utcnow() - self.latest_system.sampled_at > timedelta(seconds=15)
+        ):
+            return await self.sample_system(publish=False)
+        return self.latest_system
 
     # -- ingest -------------------------------------------------------------
 
@@ -521,6 +538,7 @@ class Hub:
                 "default_hidden": list(self.settings.quotas.default_hidden),
                 "default_mode": self.settings.quotas.default_mode,
             },
+            "system": (await self.get_system()).model_dump(mode="json"),
             "sources": {
                 name: {"type": s.type, "mode": s.mode, "healthy": s.healthy,
                        "last_ok": s.last_ok, "last_error": s.last_error}

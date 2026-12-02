@@ -11,6 +11,7 @@ import type {
   QuotaWindow,
   RunView,
   StreamStatus,
+  SystemMetrics,
   UsageSummary,
 } from "../types";
 
@@ -32,6 +33,7 @@ export interface FlightdeckState {
   balances: Balance[];
   quotas: QuotaWindow[];
   quotaConfig: QuotaConfig;
+  system: SystemMetrics | null;
   directivesByRun: Record<string, DirectiveItem[]>;
   period: Period;
   setPeriod: (p: Period) => void;
@@ -102,6 +104,7 @@ export function useFlightdeck(): FlightdeckState {
   const [balances, setBalances] = useState<Balance[]>([]);
   const [quotas, setQuotas] = useState<QuotaWindow[]>([]);
   const [quotaConfig, setQuotaConfig] = useState<QuotaConfig>(DEFAULT_QUOTA_CONFIG);
+  const [system, setSystem] = useState<SystemMetrics | null>(null);
   const [directivesByRun, setDirectivesByRun] = useState<Record<string, DirectiveItem[]>>({});
   const [streamStatus, setStreamStatus] = useState<StreamStatus>("connecting");
   const [lastSync, setLastSync] = useState<Date | null>(null);
@@ -288,6 +291,7 @@ export function useFlightdeck(): FlightdeckState {
       setBalances(ov.balances);
       if (ov.quotas) setQuotas(sortQuotas(ov.quotas));
       if (ov.quota_config) setQuotaConfig(ov.quota_config);
+      if (ov.system) setSystem(ov.system);
       setLastSync(new Date());
     } catch {
       // keep existing overview on transient failure
@@ -310,6 +314,7 @@ export function useFlightdeck(): FlightdeckState {
       setBalances(ov.balances);
       if (ov.quotas) setQuotas(sortQuotas(ov.quotas));
       if (ov.quota_config) setQuotaConfig(ov.quota_config);
+      if (ov.system) setSystem(ov.system);
       setRuns(runList.map((r) => normalizeRun(r)));
       setEvents(evList);
       setUsage(mainUsage);
@@ -444,6 +449,16 @@ export function useFlightdeck(): FlightdeckState {
       }
     });
 
+    es.addEventListener("system.updated", (e: MessageEvent<string>) => {
+      try {
+        const metrics = JSON.parse(e.data) as SystemMetrics;
+        setSystem(metrics);
+        setLastSync(new Date());
+      } catch {
+        // ignore
+      }
+    });
+
     es.addEventListener("alerts.updated", (e: MessageEvent<string>) => {
       try {
         const alerts = JSON.parse(e.data) as Alert[];
@@ -479,6 +494,7 @@ export function useFlightdeck(): FlightdeckState {
     balances,
     quotas,
     quotaConfig,
+    system,
     directivesByRun,
     period,
     setPeriod,

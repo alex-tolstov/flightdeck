@@ -30,6 +30,7 @@ export function App() {
     balances,
     quotas,
     quotaConfig,
+    system,
     directivesByRun,
     period,
     setPeriod,
@@ -265,6 +266,7 @@ export function App() {
           streamStatus={streamStatus}
           quotas={quotas}
           quotaConfig={quotaConfig}
+          system={system}
           onOpenPalette={() => setPaletteOpen(true)}
         />
 

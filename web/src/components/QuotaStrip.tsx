@@ -1,8 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatTimeHM } from "../format";
-import type { QuotaConfig, QuotaDisplayMode, QuotaWindow } from "../types";
+import type { QuotaConfig, QuotaDisplayMode, QuotaWindow, SystemMetrics } from "../types";
 
 const PREFS_KEY = "flightdeck_quota_prefs_v1";
+const SYS_CPU_ID = "system:cpu";
+const SYS_MEM_ID = "system:mem";
+
+function formatGB(bytes: number | null): string {
+  if (bytes === null || bytes === undefined || Number.isNaN(bytes)) return "—";
+  const gb = bytes / (1024 ** 3);
+  return `${gb >= 10 ? gb.toFixed(1) : gb.toFixed(2)} GB`;
+}
 
 interface QuotaPrefs {
   mode: QuotaDisplayMode | null; // null = follow server default_mode
@@ -102,11 +110,12 @@ function formatAge(updatedAt: string, nowMs: number): string {
 interface QuotaStripProps {
   quotas: QuotaWindow[];
   config: QuotaConfig;
+  system: SystemMetrics | null;
   nowMs: number;
   compact?: boolean;
 }
 
-export function QuotaStrip({ quotas, config, nowMs, compact = false }: QuotaStripProps) {
+export function QuotaStrip({ quotas, config, system, nowMs, compact = false }: QuotaStripProps) {
   const [prefs, setPrefs] = useState<QuotaPrefs>(() => readPrefs());
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -152,10 +161,15 @@ export function QuotaStrip({ quotas, config, nowMs, compact = false }: QuotaStri
   };
 
   const showAll = () => {
+    const allIds = [
+      ...quotas.map((q) => q.id),
+      ...(system?.cpu_pct !== null && system?.cpu_pct !== undefined ? [SYS_CPU_ID] : []),
+      ...(system?.mem_pct !== null && system?.mem_pct !== undefined ? [SYS_MEM_ID] : []),
+    ];
     updatePrefs((prev) => ({
       ...prev,
       hiddenIds: [],
-      shownIds: quotas.map((q) => q.id),
+      shownIds: allIds,
     }));
   };
 
@@ -203,13 +217,20 @@ export function QuotaStrip({ quotas, config, nowMs, compact = false }: QuotaStri
   const warnPct = config.warn_below_pct ?? 20;
   const critPct = config.critical_below_pct ?? 10;
 
+  const hasCpu = system !== null && system.cpu_pct !== null && system.cpu_pct !== undefined;
+  const hasMem = system !== null && system.mem_pct !== null && system.mem_pct !== undefined;
+  const showCpu = hasCpu && isVisible(SYS_CPU_ID);
+  const showMem = hasMem && isVisible(SYS_MEM_ID);
+  const totalMetrics = quotas.length + (hasCpu ? 1 : 0) + (hasMem ? 1 : 0);
+  const shownMetrics = visibleQuotas.length + (showCpu ? 1 : 0) + (showMem ? 1 : 0);
+
   return (
     <div
       ref={rootRef}
       className={`quota-strip ${compact ? "quota-strip-compact" : ""}`}
-      aria-label="Subscription quota limits"
+      aria-label="Subscription quota limits and host load"
     >
-      {quotas.length === 0 ? (
+      {totalMetrics === 0 ? (
         <button
           type="button"
           className="quota-empty-btn mono"
@@ -219,16 +240,17 @@ export function QuotaStrip({ quotas, config, nowMs, compact = false }: QuotaStri
           <span className="dot" style={{ background: "var(--faint)" }} />
           Limits · waiting
         </button>
-      ) : grouped.length === 0 ? (
+      ) : grouped.length === 0 && !showCpu && !showMem ? (
         <button
           type="button"
           className="quota-empty-btn mono"
           onClick={() => setOpen((v) => !v)}
         >
-          Limits hidden ({quotas.length})
+          Metrics hidden ({totalMetrics})
         </button>
       ) : (
-        grouped.map(([provName, items]) => (
+        <>
+          {grouped.map(([provName, items]) => (
           <div key={provName} className="quota-group">
             <span className="quota-prov mono">
               <span className="dot-sq" style={{ background: quotaAccent(items[0]) }} />
@@ -339,7 +361,121 @@ export function QuotaStrip({ quotas, config, nowMs, compact = false }: QuotaStri
               );
             })}
           </div>
-        ))
+          ))}
+
+          {(showCpu || showMem) && system ? (
+            <div className="quota-group">
+              <span className="quota-prov mono">
+                <span className="dot-sq" style={{ background: "#4CC9F0" }} />
+                Host
+              </span>
+              {showCpu && system.cpu_pct !== null ? (() => {
+                const pct = Math.max(0, Math.min(100, system.cpu_pct));
+                const tone =
+                  pct >= 90 ? "quota-pill-crit" : pct >= 75 ? "quota-pill-warn" : "";
+                const fill =
+                  pct >= 90 ? "var(--failed)" : pct >= 75 ? "var(--waiting)" : "#4CC9F0";
+                return (
+                  <span className={`quota-pill mono ${tone}`} tabIndex={0}>
+                    <span className="quota-win">CPU</span>
+                    <span className="quota-val">{Math.round(pct)}%</span>
+                    <span className="quota-bar" aria-hidden="true">
+                      <span
+                        className="quota-bar-fill"
+                        style={{ width: `${Math.round(pct)}%`, background: fill }}
+                      />
+                    </span>
+                    <span className="quota-tip" role="tooltip">
+                      <span className="quota-tip-head">Host CPU</span>
+                      <span className="quota-tip-row">
+                        <span>Usage</span>
+                        <span>{pct.toFixed(1)}%</span>
+                      </span>
+                      {system.load_1m !== null ? (
+                        <span className="quota-tip-row">
+                          <span>Load avg</span>
+                          <span>
+                            {system.load_1m.toFixed(2)} / {(system.load_5m ?? 0).toFixed(2)} /{" "}
+                            {(system.load_15m ?? 0).toFixed(2)}
+                          </span>
+                        </span>
+                      ) : null}
+                      {system.cpu_count ? (
+                        <span className="quota-tip-row">
+                          <span>Cores</span>
+                          <span>{system.cpu_count}</span>
+                        </span>
+                      ) : null}
+                      {system.host ? (
+                        <span className="quota-tip-row">
+                          <span>Host</span>
+                          <span>{system.host}</span>
+                        </span>
+                      ) : null}
+                      <span className="quota-tip-row">
+                        <span>Updated</span>
+                        <span>{formatAge(system.sampled_at, nowMs)}</span>
+                      </span>
+                    </span>
+                  </span>
+                );
+              })() : null}
+
+              {showMem && system.mem_pct !== null ? (() => {
+                const pct = Math.max(0, Math.min(100, system.mem_pct));
+                const tone =
+                  pct >= 95 ? "quota-pill-crit" : pct >= 85 ? "quota-pill-warn" : "";
+                const fill =
+                  pct >= 95 ? "var(--failed)" : pct >= 85 ? "var(--waiting)" : "#818CF8";
+                const availBytes =
+                  system.mem_total_bytes !== null && system.mem_used_bytes !== null
+                    ? Math.max(0, system.mem_total_bytes - system.mem_used_bytes)
+                    : null;
+                return (
+                  <span className={`quota-pill mono ${tone}`} tabIndex={0}>
+                    <span className="quota-win">MEM</span>
+                    <span className="quota-val">{Math.round(pct)}%</span>
+                    <span className="quota-bar" aria-hidden="true">
+                      <span
+                        className="quota-bar-fill"
+                        style={{ width: `${Math.round(pct)}%`, background: fill }}
+                      />
+                    </span>
+                    <span className="quota-tip" role="tooltip">
+                      <span className="quota-tip-head">Host Memory</span>
+                      <span className="quota-tip-row">
+                        <span>Used</span>
+                        <span>
+                          {formatGB(system.mem_used_bytes)} / {formatGB(system.mem_total_bytes)}
+                        </span>
+                      </span>
+                      <span className="quota-tip-row">
+                        <span>Utilization</span>
+                        <span>{pct.toFixed(1)}%</span>
+                      </span>
+                      {availBytes !== null ? (
+                        <span className="quota-tip-row">
+                          <span>Available</span>
+                          <span>{formatGB(availBytes)}</span>
+                        </span>
+                      ) : null}
+                      {system.host ? (
+                        <span className="quota-tip-row">
+                          <span>Host</span>
+                          <span>{system.host}</span>
+                        </span>
+                      ) : null}
+                      <span className="quota-tip-row">
+                        <span>Updated</span>
+                        <span>{formatAge(system.sampled_at, nowMs)}</span>
+                      </span>
+                    </span>
+                  </span>
+                );
+              })() : null}
+            </div>
+          ) : null}
+        </>
       )}
 
       <div className="quota-cfg-anchor">
@@ -366,17 +502,17 @@ export function QuotaStrip({ quotas, config, nowMs, compact = false }: QuotaStri
         </button>
 
         {open ? (
-          <div className="quota-popover" role="dialog" aria-label="Configure subscription limits">
+          <div className="quota-popover" role="dialog" aria-label="Configure topbar metrics">
             <div className="quota-popover-head">
-              <span className="label">Topbar Limits</span>
+              <span className="label">Topbar Metrics</span>
               <span className="mono" style={{ fontSize: 11, color: "var(--working)" }}>
-                {visibleQuotas.length}/{quotas.length} shown
+                {shownMetrics}/{totalMetrics} shown
               </span>
             </div>
 
             <div className="quota-mode-row">
               <span className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
-                Display
+                Quota display
               </span>
               <div className="quota-mode-seg" role="group" aria-label="Quota percentage framing">
                 <button
@@ -396,7 +532,7 @@ export function QuotaStrip({ quotas, config, nowMs, compact = false }: QuotaStri
               </div>
             </div>
 
-            {quotas.length === 0 ? (
+            {totalMetrics === 0 ? (
               <div className="quota-popover-empty">
                 No subscription limits received yet. Run{" "}
                 <code className="mono">flightdeck install-global</code> to connect Claude Code &amp;
@@ -437,10 +573,50 @@ export function QuotaStrip({ quotas, config, nowMs, compact = false }: QuotaStri
                     </button>
                   );
                 })}
+                {hasCpu && system ? (
+                  <button
+                    type="button"
+                    className="quota-popover-item"
+                    onClick={() => toggleMetric(SYS_CPU_ID)}
+                    aria-pressed={showCpu}
+                  >
+                    <span className="quota-popover-item-left">
+                      <span className="dot-sq" style={{ background: "#4CC9F0" }} />
+                      <span>
+                        <span className="quota-popover-name">Host CPU Load</span>
+                        <span className="quota-popover-sub mono">
+                          {Math.round(system.cpu_pct ?? 0)}%
+                          {system.load_1m !== null ? ` · load ${system.load_1m.toFixed(2)}` : ""}
+                        </span>
+                      </span>
+                    </span>
+                    <span className={`quota-switch ${showCpu ? "on" : ""}`} aria-hidden="true" />
+                  </button>
+                ) : null}
+                {hasMem && system ? (
+                  <button
+                    type="button"
+                    className="quota-popover-item"
+                    onClick={() => toggleMetric(SYS_MEM_ID)}
+                    aria-pressed={showMem}
+                  >
+                    <span className="quota-popover-item-left">
+                      <span className="dot-sq" style={{ background: "#818CF8" }} />
+                      <span>
+                        <span className="quota-popover-name">Host Memory</span>
+                        <span className="quota-popover-sub mono">
+                          {Math.round(system.mem_pct ?? 0)}% · {formatGB(system.mem_used_bytes)} /{" "}
+                          {formatGB(system.mem_total_bytes)}
+                        </span>
+                      </span>
+                    </span>
+                    <span className={`quota-switch ${showMem ? "on" : ""}`} aria-hidden="true" />
+                  </button>
+                ) : null}
               </div>
             )}
 
-            {quotas.length > 0 ? (
+            {totalMetrics > 0 ? (
               <div className="quota-popover-foot">
                 <button type="button" className="quota-link-btn mono" onClick={showAll}>
                   Show all

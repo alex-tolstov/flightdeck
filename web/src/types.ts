@@ -228,6 +228,19 @@ export interface QuotaConfig {
   default_mode: QuotaDisplayMode;
 }
 
+export interface SystemMetrics {
+  cpu_pct: number | null;
+  load_1m: number | null;
+  load_5m: number | null;
+  load_15m: number | null;
+  cpu_count: number | null;
+  mem_pct: number | null;
+  mem_used_bytes: number | null;
+  mem_total_bytes: number | null;
+  host: string | null;
+  sampled_at: string;
+}
+
 export interface Alert {
   id: string;
   level: AlertLevel;
@@ -259,6 +272,7 @@ export interface OverviewResponse {
   balances: Balance[];
   quotas?: QuotaWindow[];
   quota_config?: QuotaConfig;
+  system?: SystemMetrics | null;
   sources: Record<string, SourceHealth>;
 }
 

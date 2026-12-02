@@ -1,5 +1,5 @@
 import { formatShortDate, formatTimeHM, formatTimeHMS, formatUtcHM } from "../format";
-import type { QuotaConfig, QuotaWindow, StreamStatus } from "../types";
+import type { QuotaConfig, QuotaWindow, StreamStatus, SystemMetrics } from "../types";
 import { QuotaStrip } from "./QuotaStrip";
 
 interface HeaderProps {
@@ -10,6 +10,7 @@ interface HeaderProps {
   streamStatus: StreamStatus;
   quotas: QuotaWindow[];
   quotaConfig: QuotaConfig;
+  system: SystemMetrics | null;
   onOpenPalette: () => void;
 }
 
@@ -21,6 +22,7 @@ export function Header({
   streamStatus,
   quotas,
   quotaConfig,
+  system,
   onOpenPalette,
 }: HeaderProps) {
   const nowMs = now.getTime();
@@ -59,7 +61,7 @@ export function Header({
           </div>
         </div>
 
-        <QuotaStrip quotas={quotas} config={quotaConfig} nowMs={nowMs} />
+        <QuotaStrip quotas={quotas} config={quotaConfig} system={system} nowMs={nowMs} />
 
         <div className="header-right">
           <div className="clock-utc mono">UTC {formatUtcHM(now)}</div>
@@ -97,8 +99,8 @@ export function Header({
             {formatTimeHM(now)}
           </div>
         </div>
-        {quotas.length > 0 ? (
-          <QuotaStrip quotas={quotas} config={quotaConfig} nowMs={nowMs} compact />
+        {quotas.length > 0 || system ? (
+          <QuotaStrip quotas={quotas} config={quotaConfig} system={system} nowMs={nowMs} compact />
         ) : null}
       </header>
     </>
