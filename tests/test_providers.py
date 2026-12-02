@@ -74,6 +74,17 @@ async def test_anthropic_requires_admin_key():
         await c.poll()
 
 
+async def test_anthropic_rejects_non_admin_key_prefix():
+    c = AnthropicUsageConnector(
+        "anthropic",
+        {"admin_key": "sk-ant-usr-example"},
+        emit=_noop,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200))),
+    )
+    with pytest.raises(ConnectorError, match="sk-ant-admin01-"):
+        await c.poll()
+
+
 async def test_moonshot_balance_and_usage():
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/v1/users/me/balance":

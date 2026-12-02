@@ -48,8 +48,16 @@ class AnthropicUsageConnector(Connector):
     default_interval = 300.0  # Anthropic asks for at most one poll per minute
 
     def _headers(self, *, beta: bool = False) -> dict[str, str]:
+        key = str(self.require("admin_key")).strip()
+        if key.startswith(("sk-ant-usr-", "sk-ant-api")):
+            raise ConnectorError(
+                "Anthropic Usage & Cost API requires an Admin API key (sk-ant-admin01-...); "
+                f"got a standard user/workspace key ({key[:11]}...). "
+                "Create an Admin key in platform.claude.com -> Settings -> Admin Keys "
+                "(requires an Organization), or disable the anthropic connector."
+            )
         headers = {
-            "x-api-key": self.require("admin_key"),
+            "x-api-key": key,
             "anthropic-version": self.option("anthropic_version", "2023-06-01"),
         }
         if beta:

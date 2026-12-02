@@ -115,7 +115,7 @@ class Settings(BaseModel):
             if path:
                 cfg_env = Path(path).resolve().parent / ".env"
                 if cfg_env != Path(".env").resolve():
-                    dotenv_candidates.insert(0, cfg_env)
+                    dotenv_candidates.append(cfg_env)
             for candidate in dotenv_candidates:
                 env.update(_parse_dotenv(candidate))
         # Real process environment variables always take precedence over .env.

@@ -161,8 +161,11 @@ def _purge(args: argparse.Namespace) -> None:
 
 
 def _check_providers(args: argparse.Namespace) -> None:
+    import httpx
+
     from flightdeck.config import Settings
-    from flightdeck.connectors import ConnectorError, available_connectors
+    from flightdeck.connectors import ConnectorError
+    from flightdeck.connectors.registry import available_connectors
 
     settings = Settings.load(args.config)
     registry = available_connectors()
@@ -187,7 +190,7 @@ def _check_providers(args: argparse.Namespace) -> None:
                     f"  [OK]   {cfg.instance_name} ({cfg.type}): "
                     f"usage={len(batch.usage)} balances={len(batch.balances)}"
                 )
-            except ConnectorError as exc:
+            except (ConnectorError, httpx.HTTPError) as exc:
                 failures += 1
                 print(f"  [FAIL] {cfg.instance_name} ({cfg.type}): {exc}")
             finally:
