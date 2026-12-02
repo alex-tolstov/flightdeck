@@ -1,5 +1,6 @@
 import { formatShortDate, formatTimeHM, formatTimeHMS, formatUtcHM } from "../format";
-import type { StreamStatus } from "../types";
+import type { QuotaConfig, QuotaWindow, StreamStatus } from "../types";
+import { QuotaStrip } from "./QuotaStrip";
 
 interface HeaderProps {
   now: Date;
@@ -7,6 +8,8 @@ interface HeaderProps {
   sourceCount: number;
   providerCount: number;
   streamStatus: StreamStatus;
+  quotas: QuotaWindow[];
+  quotaConfig: QuotaConfig;
   onOpenPalette: () => void;
 }
 
@@ -16,8 +19,11 @@ export function Header({
   sourceCount,
   providerCount,
   streamStatus,
+  quotas,
+  quotaConfig,
   onOpenPalette,
 }: HeaderProps) {
+  const nowMs = now.getTime();
   const syncText = lastSync ? formatTimeHMS(lastSync) : "--:--:--";
   const syncShort = lastSync ? formatTimeHM(lastSync) : "--:--";
   const statusColor =
@@ -52,6 +58,9 @@ export function Header({
             </div>
           </div>
         </div>
+
+        <QuotaStrip quotas={quotas} config={quotaConfig} nowMs={nowMs} />
+
         <div className="header-right">
           <div className="clock-utc mono">UTC {formatUtcHM(now)}</div>
           <div className="clock-local mono">
@@ -71,13 +80,13 @@ export function Header({
               <circle cx="11" cy="11" r="7" />
               <path d="M20 20l-3.5-3.5" />
             </svg>
-            Command or search <span className="mono">⌘K</span>
+            <span className="cmd-label">Command or search</span> <span className="mono">⌘K</span>
           </button>
         </div>
       </header>
 
       <header className="header mobile-only">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
           <div>
             <div className="brand-title">Flightdeck</div>
             <div className="brand-sub mono">
@@ -88,6 +97,9 @@ export function Header({
             {formatTimeHM(now)}
           </div>
         </div>
+        {quotas.length > 0 ? (
+          <QuotaStrip quotas={quotas} config={quotaConfig} nowMs={nowMs} compact />
+        ) : null}
       </header>
     </>
   );

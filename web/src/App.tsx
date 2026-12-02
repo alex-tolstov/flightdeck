@@ -28,6 +28,8 @@ export function App() {
     usage,
     chartUsage,
     balances,
+    quotas,
+    quotaConfig,
     directivesByRun,
     period,
     setPeriod,
@@ -261,6 +263,8 @@ export function App() {
           sourceCount={sourceCount}
           providerCount={activeProviders.length}
           streamStatus={streamStatus}
+          quotas={quotas}
+          quotaConfig={quotaConfig}
           onOpenPalette={() => setPaletteOpen(true)}
         />
 

@@ -41,6 +41,7 @@ from flightdeck.models import (
     utcnow,
 )
 from flightdeck.providers import infer_provider
+from flightdeck.quotas import parse_antigravity_statusline_quotas
 
 HARNESS = "Antigravity"
 
@@ -201,7 +202,22 @@ class AntigravityConnector(Connector):
                     }
             return {}
 
+        @router.post("/statusline", summary="Antigravity CLI statusLine quota receiver")
+        async def statusline(request: Request) -> dict[str, Any]:
+            payload = await request.json()
+            if isinstance(payload, dict):
+                batch = self.handle_statusline(payload)
+                if batch:
+                    await self.emit(batch)
+            return {}
+
         return router
+
+    def handle_statusline(
+        self, payload: dict[str, Any], now: datetime | None = None
+    ) -> IngestBatch:
+        quotas = parse_antigravity_statusline_quotas(payload, source=self.name, now=now)
+        return IngestBatch(quotas=quotas) if quotas else IngestBatch()
 
     def handle_hook(self, payload: dict[str, Any], now: datetime | None = None) -> IngestBatch:
         now = now or utcnow()

@@ -102,6 +102,16 @@ class BalanceRow(Base):
     currency: Mapped[str] = mapped_column(String(8))
 
 
+class QuotaRow(Base):
+    __tablename__ = "quotas"
+
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(100), index=True)
+    source: Mapped[str] = mapped_column(String(100), index=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    doc: Mapped[dict] = mapped_column(JSON)
+
+
 class DirectiveRow(Base):
     __tablename__ = "directives"
     __table_args__ = (Index("ix_directives_run_status", "run_id", "status"),)

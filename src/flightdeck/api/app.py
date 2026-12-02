@@ -35,6 +35,7 @@ from flightdeck.models import (
     DirectiveKind,
     Event,
     IngestBatch,
+    QuotaWindow,
     RunState,
 )
 from flightdeck.report import ProgressReport, build_patch
@@ -139,6 +140,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @api.get("/balances", response_model=list[Balance])
     async def balances() -> list[Balance]:
         return await store.list_balances()
+
+    @api.get("/quotas", response_model=list[QuotaWindow])
+    async def quotas() -> list[QuotaWindow]:
+        return await store.list_quotas()
 
     @api.get("/alerts", response_model=list[Alert])
     async def alerts() -> list[Alert]:

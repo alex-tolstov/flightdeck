@@ -9,10 +9,11 @@ Source: https://platform.claude.com/docs/en/manage-claude/usage-cost-api and
 https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api
 
 * Auth: Admin API key (`sk-ant-admin01-...`) in `x-api-key`, plus
-  `anthropic-version`. Workspace keys are refused. Individual Console accounts
-  must create an organization first. (Docs examples show `anthropic-version:
-  2026-10-21`; the connector defaults to `2023-06-01` and makes it
-  configurable. Check which one the live API wants.)
+  `anthropic-version`. Workspace keys (`sk-ant-api...`) and personal Console
+  user keys (`sk-ant-usr-...`) are refused with HTTP 403. Individual Console
+  accounts must create an organization first. **Live-verified 2026-12-02**
+  against both `/v1/organizations/usage_report/messages` and
+  `/v1/organizations/analytics/cost` using `anthropic-version: 2023-06-01`.
 * Legacy usage: `GET /v1/organizations/usage_report/messages`, params
   `starting_at`, `ending_at` (RFC 3339), `bucket_width` (`1m`/`1h`/`1d`;
   max 1440/168/31 buckets), `group_by[]=model`, `limit`, `page`. Response
@@ -87,6 +88,14 @@ https://code.claude.com/docs/en/agent-view
   `{"hookSpecificOutput": {"hookEventName": "<Event>", "additionalContext": "..."}}`
   (must be nested under `hookSpecificOutput`; top-level `additionalContext` is
   ignored).
+* Subscription rate limits via `statusLine` & cache (checked 2026-12-02):
+  Claude Code passes a live JSON payload on stdin to any configured `statusLine`
+  command (`~/.claude/settings.json`) containing `rate_limits.five_hour` and
+  `rate_limits.seven_day` (`used_percentage`, `resets_at` Unix epoch), and
+  caches utilization in `~/.claude.json` under `cachedUsageUtilization`
+  (including model-scoped weekly buckets such as Fable when cached). Direct
+  external polling of `/api/oauth/usage` is avoided because Anthropic
+  aggressively rate-limits it with HTTP 429.
 
 ## Antigravity (CLI / 2.0 / IDE)
 
@@ -112,6 +121,14 @@ API docs.
   and `GetConversation` expose `id`, `annotations.title`, `state.summary`,
   `state.runState` (`RUN_STATE_IDLE`, `RUN_STATE_RUNNING`, `RUN_STATE_CANCELLING`),
   and `state.updateTime`.
+* Subscription quota via `statusLine` (checked 2026-12-02, Antigravity CLI docs):
+  `~/.gemini/antigravity-cli/settings.json` supports a `statusLine` command
+  (`enabled: true`, `stack_with_default: true`) receiving live JSON on stdin
+  with a `quota` map keyed by bucket id (e.g. `gemini-5h`, `gemini-weekly`,
+  `claude-5h`) holding `remaining_fraction`, `remaining_amount`, `reset_time`,
+  `reset_in_seconds`, and optional `disabled`. Note: proto3 JSON omits zero
+  floats, so an active bucket with `reset_in_seconds`/`reset_time` and missing
+  `remaining_fraction` means 0% remaining.
 
 ## Gemini CLI
 

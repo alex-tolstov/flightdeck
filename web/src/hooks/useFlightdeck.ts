@@ -7,6 +7,8 @@ import type {
   EventItem,
   OverviewResponse,
   Period,
+  QuotaConfig,
+  QuotaWindow,
   RunView,
   StreamStatus,
   UsageSummary,
@@ -28,6 +30,8 @@ export interface FlightdeckState {
   usage: UsageSummary | null;
   chartUsage: UsageSummary | null;
   balances: Balance[];
+  quotas: QuotaWindow[];
+  quotaConfig: QuotaConfig;
   directivesByRun: Record<string, DirectiveItem[]>;
   period: Period;
   setPeriod: (p: Period) => void;
@@ -66,6 +70,28 @@ function readStoredToken(): string {
   }
 }
 
+const DEFAULT_QUOTA_CONFIG: QuotaConfig = {
+  warn_below_pct: 20,
+  critical_below_pct: 10,
+  default_hidden: [],
+  default_mode: "remaining",
+};
+
+function sortQuotas(items: QuotaWindow[]): QuotaWindow[] {
+  const provOrder: Record<string, number> = { anthropic: 0, google: 1, openai: 2, moonshot: 3 };
+  const winOrder: Record<string, number> = { "5h": 0, "7d": 1, Fable: 2, Opus: 3, Sonnet: 4, Credits: 5 };
+  return [...items].sort((a, b) => {
+    const pa = provOrder[a.provider] ?? 9;
+    const pb = provOrder[b.provider] ?? 9;
+    if (pa !== pb) return pa - pb;
+    if (a.source !== b.source) return a.source.localeCompare(b.source);
+    const wa = winOrder[a.window] ?? 9;
+    const wb = winOrder[b.window] ?? 9;
+    if (wa !== wb) return wa - wb;
+    return a.id.localeCompare(b.id);
+  });
+}
+
 export function useFlightdeck(): FlightdeckState {
   const [period, setPeriod] = useState<Period>("today");
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
@@ -74,6 +100,8 @@ export function useFlightdeck(): FlightdeckState {
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [chartUsage, setChartUsage] = useState<UsageSummary | null>(null);
   const [balances, setBalances] = useState<Balance[]>([]);
+  const [quotas, setQuotas] = useState<QuotaWindow[]>([]);
+  const [quotaConfig, setQuotaConfig] = useState<QuotaConfig>(DEFAULT_QUOTA_CONFIG);
   const [directivesByRun, setDirectivesByRun] = useState<Record<string, DirectiveItem[]>>({});
   const [streamStatus, setStreamStatus] = useState<StreamStatus>("connecting");
   const [lastSync, setLastSync] = useState<Date | null>(null);
@@ -258,6 +286,8 @@ export function useFlightdeck(): FlightdeckState {
       const ov = await fetchJson<OverviewResponse>("/api/overview");
       setOverview(ov);
       setBalances(ov.balances);
+      if (ov.quotas) setQuotas(sortQuotas(ov.quotas));
+      if (ov.quota_config) setQuotaConfig(ov.quota_config);
       setLastSync(new Date());
     } catch {
       // keep existing overview on transient failure
@@ -278,6 +308,8 @@ export function useFlightdeck(): FlightdeckState {
       ]);
       setOverview(ov);
       setBalances(ov.balances);
+      if (ov.quotas) setQuotas(sortQuotas(ov.quotas));
+      if (ov.quota_config) setQuotaConfig(ov.quota_config);
       setRuns(runList.map((r) => normalizeRun(r)));
       setEvents(evList);
       setUsage(mainUsage);
@@ -393,6 +425,25 @@ export function useFlightdeck(): FlightdeckState {
       }
     });
 
+    es.addEventListener("quota.updated", (e: MessageEvent<string>) => {
+      try {
+        const updated = JSON.parse(e.data) as QuotaWindow[];
+        setQuotas((prev) => {
+          const map = new Map(prev.map((q) => [q.id, q]));
+          for (const q of updated) {
+            const cur = map.get(q.id);
+            if (!cur || new Date(q.updated_at).getTime() >= new Date(cur.updated_at).getTime()) {
+              map.set(q.id, q);
+            }
+          }
+          return sortQuotas(Array.from(map.values()));
+        });
+        setLastSync(new Date());
+      } catch {
+        // ignore
+      }
+    });
+
     es.addEventListener("alerts.updated", (e: MessageEvent<string>) => {
       try {
         const alerts = JSON.parse(e.data) as Alert[];
@@ -426,6 +477,8 @@ export function useFlightdeck(): FlightdeckState {
     usage,
     chartUsage,
     balances,
+    quotas,
+    quotaConfig,
     directivesByRun,
     period,
     setPeriod,

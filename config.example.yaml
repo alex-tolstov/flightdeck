@@ -15,6 +15,12 @@ alerts:
   usage_limit_ratio: 0.8   # caution at 80% of a spend limit
   low_balance: 10          # caution under this prepaid balance
   stale_run_minutes: 30
+  quota_warn_pct: 20       # amber topbar pill when remaining subscription quota < 20%
+  quota_critical_pct: 10   # red topbar pill + annunciator alert when remaining < 10%
+
+quotas:
+  default_mode: remaining  # "remaining" or "used" (overridable per device in UI popover)
+  default_hidden: []       # e.g. ["claude_code:five_hour"] to hide by default
 
 connectors:
   # Local Claude Code sessions: transcripts (always) + hooks (when installed,

@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -97,12 +97,20 @@ class AlertsConfig(BaseModel):
     usage_limit_ratio: float = 0.8  # caution when a spend limit is 80% used
     low_balance: float | None = None  # caution under this prepaid balance
     stale_run_minutes: int = 30  # a "working" run with no updates turns stale
+    quota_warn_pct: float = 20.0  # amber highlight on topbar when remaining < 20%
+    quota_critical_pct: float = 10.0  # red highlight + annunciator alert when remaining < 10%
+
+
+class QuotasConfig(BaseModel):
+    default_hidden: list[str] = Field(default_factory=list)
+    default_mode: Literal["remaining", "used"] = "remaining"
 
 
 class Settings(BaseModel):
     server: ServerConfig = Field(default_factory=ServerConfig)
     connectors: list[ConnectorConfig] = Field(default_factory=list)
     alerts: AlertsConfig = Field(default_factory=AlertsConfig)
+    quotas: QuotasConfig = Field(default_factory=QuotasConfig)
 
     @classmethod
     def load(

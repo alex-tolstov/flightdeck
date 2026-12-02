@@ -14,6 +14,7 @@ from flightdeck.models import (
     ModelUse,
     Phase,
     PhaseState,
+    QuotaWindow,
     RunPatch,
     RunState,
     Usage,
@@ -113,5 +114,33 @@ class DemoConnector(Connector):
         batch.balances = [
             Balance(provider="anthropic", source=self.name, kind="limit", amount=640, limit=1000),
             Balance(provider="moonshot", source=self.name, kind="prepaid", amount=38.4),
+        ]
+        batch.quotas = [
+            QuotaWindow(
+                id=f"{self.name}:claude_5h", provider="anthropic", source=self.name,
+                label="Claude 5h", window="5h", remaining_pct=74.0, used_pct=26.0,
+                resets_at=now + timedelta(hours=2, minutes=14), updated_at=now,
+            ),
+            QuotaWindow(
+                id=f"{self.name}:claude_7d", provider="anthropic", source=self.name,
+                label="Claude Weekly", window="7d", remaining_pct=61.0, used_pct=39.0,
+                resets_at=now + timedelta(days=3, hours=4), updated_at=now,
+            ),
+            QuotaWindow(
+                id=f"{self.name}:claude_fable", provider="anthropic", source=self.name,
+                label="Claude Fable", window="Fable", scope="fable",
+                remaining_pct=88.0, used_pct=12.0,
+                resets_at=now + timedelta(days=3, hours=4), updated_at=now,
+            ),
+            QuotaWindow(
+                id=f"{self.name}:gemini_5h", provider="google", source=self.name,
+                label="Gemini 5h", window="5h", remaining_pct=91.0, used_pct=9.0,
+                resets_at=now + timedelta(hours=3, minutes=48), updated_at=now,
+            ),
+            QuotaWindow(
+                id=f"{self.name}:gemini_7d", provider="google", source=self.name,
+                label="Gemini Weekly", window="7d", remaining_pct=46.0, used_pct=54.0,
+                resets_at=now + timedelta(days=4, hours=11), updated_at=now,
+            ),
         ]
         return batch

@@ -49,6 +49,7 @@ class IngestResult(BaseModel):
     events: int = 0
     usage: int = 0
     balances: int = 0
+    quotas: int = 0
 
 
 class ModelTotals(BaseModel):
@@ -143,7 +144,14 @@ class Hub:
                                  [b.model_dump(mode="json") for b in batch.balances])
                 result.balances = len(batch.balances)
 
-        if batch.runs or batch.balances:
+            if batch.quotas:
+                await self.store.upsert_quotas(batch.quotas)
+                self.bus.publish(
+                    "quota.updated", [q.model_dump(mode="json") for q in batch.quotas]
+                )
+                result.quotas = len(batch.quotas)
+
+        if batch.runs or batch.balances or batch.quotas:
             await self.refresh_alerts()
         return result
 
@@ -193,7 +201,8 @@ class Hub:
         runs = await self.store.list_runs(states=[*ACTIVE_STATES, RunState.failed],
                                           since=utcnow() - timedelta(days=2))
         balances = await self.store.list_balances()
-        return derive_alerts(runs, balances, self.connectors, self.settings.alerts)
+        quotas = await self.store.list_quotas()
+        return derive_alerts(runs, balances, self.connectors, self.settings.alerts, quotas=quotas)
 
     async def refresh_alerts(self) -> None:
         alerts = await self.alerts()
@@ -505,6 +514,13 @@ class Hub:
             "next_finish": next_finish,
             "alerts": [a.model_dump(mode="json") for a in await self.alerts()],
             "balances": [b.model_dump(mode="json") for b in await self.store.list_balances()],
+            "quotas": [q.model_dump(mode="json") for q in await self.store.list_quotas()],
+            "quota_config": {
+                "warn_below_pct": self.settings.alerts.quota_warn_pct,
+                "critical_below_pct": self.settings.alerts.quota_critical_pct,
+                "default_hidden": list(self.settings.quotas.default_hidden),
+                "default_mode": self.settings.quotas.default_mode,
+            },
             "sources": {
                 name: {"type": s.type, "mode": s.mode, "healthy": s.healthy,
                        "last_ok": s.last_ok, "last_error": s.last_error}

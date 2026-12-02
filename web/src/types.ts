@@ -202,6 +202,32 @@ export interface Balance {
   currency: string;
 }
 
+export type QuotaDisplayMode = "remaining" | "used";
+
+export interface QuotaWindow {
+  id: string;
+  provider: string;
+  source: string;
+  label: string;
+  window: string;
+  scope: string | null;
+  remaining_pct: number | null;
+  used_pct: number | null;
+  remaining_amount: number | null;
+  limit_amount: number | null;
+  unit: string | null;
+  resets_at: string | null;
+  updated_at: string;
+  is_estimated: boolean;
+}
+
+export interface QuotaConfig {
+  warn_below_pct: number;
+  critical_below_pct: number;
+  default_hidden: string[];
+  default_mode: QuotaDisplayMode;
+}
+
 export interface Alert {
   id: string;
   level: AlertLevel;
@@ -231,6 +257,8 @@ export interface OverviewResponse {
   next_finish: NextFinish | null;
   alerts: Alert[];
   balances: Balance[];
+  quotas?: QuotaWindow[];
+  quota_config?: QuotaConfig;
   sources: Record<string, SourceHealth>;
 }
 

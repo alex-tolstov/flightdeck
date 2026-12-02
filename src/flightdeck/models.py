@@ -326,6 +326,25 @@ class Balance(BaseModel):
     currency: str = "USD"
 
 
+class QuotaWindow(BaseModel):
+    """Remaining subscription or rolling rate-limit snapshot (e.g. Claude 5h/7d/Fable, Gemini)."""
+
+    id: str  # globally unique: "<source>:<bucket_key>", e.g. "claude_code:five_hour"
+    provider: str  # "anthropic", "google", "openai", ...
+    source: str  # connector instance name, e.g. "claude_code", "antigravity"
+    label: str  # display name, e.g. "Claude 5h", "Claude Fable", "Gemini Weekly"
+    window: str  # short pill tag: "5h", "7d", "Fable", "Credits", ...
+    scope: str | None = None  # optional model scope: "fable", "opus", "sonnet", ...
+    remaining_pct: float | None = None  # 0..100
+    used_pct: float | None = None  # 0..100
+    remaining_amount: float | None = None  # optional non-percentage balance (e.g. AI Credits)
+    limit_amount: float | None = None
+    unit: str | None = None  # e.g. "credits", "req/day"
+    resets_at: datetime | None = None
+    updated_at: datetime = Field(default_factory=utcnow)
+    is_estimated: bool = False
+
+
 class IngestBatch(BaseModel):
     """What a connector or an external exporter sends to the hub."""
 
@@ -333,9 +352,10 @@ class IngestBatch(BaseModel):
     events: list[Event] = Field(default_factory=list)
     usage: list[Usage] = Field(default_factory=list)
     balances: list[Balance] = Field(default_factory=list)
+    quotas: list[QuotaWindow] = Field(default_factory=list)
 
     def __bool__(self) -> bool:
-        return bool(self.runs or self.events or self.usage or self.balances)
+        return bool(self.runs or self.events or self.usage or self.balances or self.quotas)
 
 
 class AlertLevel(StrEnum):

@@ -8,8 +8,10 @@ on the machine automatically without touching existing user entries.
 
 from __future__ import annotations
 
+import base64
 import json
 import re
+import shlex
 import shutil
 import sys
 from dataclasses import dataclass
@@ -192,6 +194,73 @@ def _flightdeck_mcp_entry(flightdeck_bin: str, url: str, *, include_type: bool) 
     return entry
 
 
+def _is_flightdeck_statusline(entry: Any) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    return "statusline_bridge.py" in str(entry.get("command") or "")
+
+
+def _extract_wrapped_statusline(command: str) -> str | None:
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return None
+    if "--wrap-b64" not in tokens:
+        return None
+    idx = tokens.index("--wrap-b64")
+    if idx + 1 >= len(tokens):
+        return None
+    try:
+        return base64.b64decode(tokens[idx + 1]).decode("utf-8")
+    except Exception:
+        return None
+
+
+def _patch_statusline(
+    data: dict[str, Any],
+    *,
+    harness: str,
+    bridge_path: Path,
+    py_exe: str,
+    uninstall: bool,
+    extra_fields: dict[str, Any] | None = None,
+) -> None:
+    """Install, update, or cleanly unwrap a Flightdeck statusLine command."""
+    existing = data.get("statusLine")
+    prior_cmd: str | None = None
+    if isinstance(existing, dict):
+        raw_cmd = str(existing.get("command") or "").strip()
+        if _is_flightdeck_statusline(existing):
+            prior_cmd = _extract_wrapped_statusline(raw_cmd)
+        elif raw_cmd:
+            prior_cmd = raw_cmd
+
+    if uninstall:
+        if not _is_flightdeck_statusline(existing):
+            return
+        if prior_cmd:
+            restored = {
+                k: v
+                for k, v in existing.items()
+                if k not in ("enabled", "stack_with_default")
+            }
+            restored["type"] = "command"
+            restored["command"] = prior_cmd
+            data["statusLine"] = restored
+        else:
+            data.pop("statusLine", None)
+        return
+
+    cmd = f"{py_exe} {bridge_path} {harness}"
+    if prior_cmd:
+        encoded = base64.b64encode(prior_cmd.encode("utf-8")).decode("ascii")
+        cmd = f"{cmd} --wrap-b64 {encoded}"
+    entry: dict[str, Any] = {"type": "command", "command": cmd}
+    if extra_fields:
+        entry.update(extra_fields)
+    data["statusLine"] = entry
+
+
 def detect_default_targets(home: Path) -> list[str]:
     """Always include claude-code & antigravity; include codex/gemini-cli if present."""
     targets = ["claude-code", "antigravity"]
@@ -216,6 +285,7 @@ def install_global(
     home_dir = (home or Path.home()).expanduser().resolve()
     root = (repo_root or Path(__file__).resolve().parents[2]).resolve()
     bridge = root / "scripts" / "hook_bridge.py"
+    statusline_bridge = root / "scripts" / "statusline_bridge.py"
     venv_bin = root / ".venv" / "bin" / "flightdeck"
     flightdeck_bin = str(venv_bin) if venv_bin.is_file() else (
         shutil.which("flightdeck") or f"{sys.executable} -m flightdeck"
@@ -226,7 +296,7 @@ def install_global(
     actions: list[PatchAction] = []
 
     if "claude-code" in selected:
-        # 1. ~/.claude/settings.json (HTTP hooks)
+        # 1. ~/.claude/settings.json (HTTP hooks + statusLine quota bridge)
         settings_path = home_dir / ".claude" / "settings.json"
         data = _load_json(settings_path)
         desired = claude_hooks(
@@ -238,13 +308,21 @@ def install_global(
             data["hooks"] = merged_hooks
         else:
             data.pop("hooks", None)
+        if statusline_bridge.is_file() or uninstall:
+            _patch_statusline(
+                data,
+                harness="claude-code",
+                bridge_path=statusline_bridge,
+                py_exe=py_exe,
+                uninstall=uninstall,
+            )
         actions.append(
             _write_json_patch(
                 "claude-code",
                 settings_path,
                 data,
                 dry_run=dry_run,
-                detail="HTTP lifecycle hooks",
+                detail="HTTP lifecycle hooks + statusLine quota bridge",
             )
         )
 
@@ -374,6 +452,28 @@ def install_global(
                         backup=backup,
                     )
                 )
+
+        # 4. ~/.gemini/antigravity-cli/settings.json (statusLine quota bridge, stacked with default)
+        if statusline_bridge.is_file() or uninstall:
+            agy_cli_settings = home_dir / ".gemini" / "antigravity-cli" / "settings.json"
+            sdata = _load_json(agy_cli_settings)
+            _patch_statusline(
+                sdata,
+                harness="antigravity",
+                bridge_path=statusline_bridge,
+                py_exe=py_exe,
+                uninstall=uninstall,
+                extra_fields={"enabled": True, "stack_with_default": True},
+            )
+            actions.append(
+                _write_json_patch(
+                    "antigravity",
+                    agy_cli_settings,
+                    sdata,
+                    dry_run=dry_run,
+                    detail="Antigravity CLI statusLine quota bridge",
+                )
+            )
 
     if "codex" in selected:
         codex_dir = home_dir / ".codex"

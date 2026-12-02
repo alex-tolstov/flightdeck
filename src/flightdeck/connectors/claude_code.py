@@ -54,6 +54,7 @@ from flightdeck.models import (
 )
 from flightdeck.pricing import estimate_models_cost_usd, estimate_tokens_cost_usd
 from flightdeck.providers import infer_provider
+from flightdeck.quotas import parse_claude_cached_quotas, parse_claude_statusline_quotas
 
 HARNESS = "Claude Code"
 _SKIP_MODELS = {"<synthetic>", ""}
@@ -379,6 +380,13 @@ class ClaudeCodeConnector(Connector):
         super().__init__(*args, **kwargs)
         self.projects_dir = Path(os.path.expanduser(
             self.option("projects_dir", "~/.claude/projects")))
+        explicit_cfg = self.option("claude_config_path")
+        if explicit_cfg:
+            self.claude_config_path: Path | None = Path(os.path.expanduser(str(explicit_cfg)))
+        elif self.option("projects_dir") is None:
+            self.claude_config_path = Path.home() / ".claude.json"
+        else:
+            self.claude_config_path = None
         self.lookback = timedelta(hours=float(self.option("lookback_hours", 48)))
         self.active_window = timedelta(seconds=float(self.option("active_seconds", 90)))
         self.idle_window = timedelta(hours=float(self.option("idle_hours", 6)))
@@ -389,6 +397,7 @@ class ClaudeCodeConnector(Connector):
         self._cursors: dict[Path, _FileCursor] = {}
         self._hook_seen: dict[str, datetime] = {}  # session id -> last hook time
         self._last_state: dict[str, RunState] = {}
+        self._claude_config_mtime: float = 0.0
 
     def run_id(self, session_id: str) -> str:
         return f"{self.name}:{session_id}"
@@ -397,7 +406,32 @@ class ClaudeCodeConnector(Connector):
 
     async def poll(self) -> IngestBatch:
         self._read_new_lines()
-        return self._collect(now=utcnow())
+        now = utcnow()
+        batch = self._collect(now=now)
+        cached_quotas = self._read_cached_quotas(now=now)
+        if cached_quotas:
+            batch.quotas.extend(cached_quotas)
+        return batch
+
+    def _read_cached_quotas(self, *, now: datetime) -> list[Any]:
+        """Passively read ``cachedUsageUtilization`` from ``~/.claude.json`` when modified."""
+        path = self.claude_config_path
+        if path is None or not path.is_file():
+            return []
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            return []
+        if mtime <= self._claude_config_mtime:
+            return []
+        self._claude_config_mtime = mtime
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        if not isinstance(data, dict):
+            return []
+        return parse_claude_cached_quotas(data, source=self.name, now=now)
 
     def _read_new_lines(self) -> None:
         if not self.projects_dir.is_dir():
@@ -592,7 +626,22 @@ class ClaudeCodeConnector(Connector):
                     }
             return {}  # an empty hook response never blocks Claude Code
 
+        @router.post("/statusline", summary="Claude Code statusLine quota receiver")
+        async def statusline(request: Request) -> dict[str, Any]:
+            payload = await request.json()
+            if isinstance(payload, dict):
+                batch = self.handle_statusline(payload)
+                if batch:
+                    await self.emit(batch)
+            return {}
+
         return router
+
+    def handle_statusline(
+        self, payload: dict[str, Any], now: datetime | None = None
+    ) -> IngestBatch:
+        quotas = parse_claude_statusline_quotas(payload, source=self.name, now=now)
+        return IngestBatch(quotas=quotas) if quotas else IngestBatch()
 
     def handle_hook(self, payload: dict[str, Any], now: datetime | None = None) -> IngestBatch:
         now = now or utcnow()

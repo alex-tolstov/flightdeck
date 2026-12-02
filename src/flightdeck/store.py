@@ -8,13 +8,14 @@ from datetime import datetime, timedelta
 from sqlalchemy import delete, desc, select
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
-from flightdeck.db import BalanceRow, DirectiveRow, EventRow, RunRow, UsageRow
+from flightdeck.db import BalanceRow, DirectiveRow, EventRow, QuotaRow, RunRow, UsageRow
 from flightdeck.models import (
     Balance,
     Directive,
     DirectiveKind,
     DirectiveStatus,
     Event,
+    QuotaWindow,
     Run,
     RunState,
     Usage,
@@ -201,6 +202,45 @@ class Store:
                 for r in rows
             ]
 
+    # -- quotas -------------------------------------------------------------
+
+    async def upsert_quotas(self, quotas: Iterable[QuotaWindow]) -> None:
+        async with self._sessions() as s, s.begin():
+            for q in quotas:
+                row = await s.get(QuotaRow, q.id)
+                doc = q.model_dump(mode="json")
+                if row is None:
+                    s.add(
+                        QuotaRow(
+                            id=q.id,
+                            provider=q.provider,
+                            source=q.source,
+                            updated_at=q.updated_at,
+                            doc=doc,
+                        )
+                    )
+                elif q.updated_at >= row.updated_at:
+                    row.provider = q.provider
+                    row.source = q.source
+                    row.updated_at = q.updated_at
+                    row.doc = doc
+
+    async def list_quotas(self) -> list[QuotaWindow]:
+        provider_order = {"anthropic": 0, "google": 1, "openai": 2, "moonshot": 3}
+        window_order = {"5h": 0, "7d": 1, "Fable": 2, "Opus": 3, "Sonnet": 4, "Credits": 5}
+        async with self._sessions() as s:
+            rows = (await s.scalars(select(QuotaRow))).all()
+            items = [QuotaWindow.model_validate(r.doc) for r in rows]
+        items.sort(
+            key=lambda q: (
+                provider_order.get(q.provider, 9),
+                q.source,
+                window_order.get(q.window, 9),
+                q.id,
+            )
+        )
+        return items
+
     # -- directives ---------------------------------------------------------
 
     @staticmethod
@@ -301,6 +341,7 @@ class Store:
                     ("events", EventRow),
                     ("usage", UsageRow),
                     ("balances", BalanceRow),
+                    ("quotas", QuotaRow),
                     ("directives", DirectiveRow),
                 ):
                     res = await s.execute(delete(model))
@@ -320,6 +361,7 @@ class Store:
                     ("events", EventRow),
                     ("usage", UsageRow),
                     ("balances", BalanceRow),
+                    ("quotas", QuotaRow),
                 ):
                     res = await s.execute(delete(model).where(model.source == source))
                     counts[label] = res.rowcount or 0

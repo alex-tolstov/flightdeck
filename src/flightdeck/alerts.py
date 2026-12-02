@@ -7,7 +7,23 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from flightdeck.config import AlertsConfig
-from flightdeck.models import Alert, AlertLevel, Balance, Run, RunState, utcnow
+from flightdeck.models import Alert, AlertLevel, Balance, QuotaWindow, Run, RunState, utcnow
+
+
+def _format_reset_in(resets_at: datetime | None, now: datetime) -> str | None:
+    if resets_at is None:
+        return None
+    secs = int((resets_at - now).total_seconds())
+    if secs <= 0:
+        return None
+    mins = secs // 60
+    if mins < 60:
+        return f"Resets in {max(1, mins)}m"
+    hours, rem_m = divmod(mins, 60)
+    if hours < 24:
+        return f"Resets in {hours}h {rem_m}m" if rem_m else f"Resets in {hours}h"
+    days, rem_h = divmod(hours, 24)
+    return f"Resets in {days}d {rem_h}h" if rem_h else f"Resets in {days}d"
 
 
 @dataclass(slots=True)
@@ -31,6 +47,7 @@ def derive_alerts(
     connectors: Mapping[str, ConnectorStatus],
     cfg: AlertsConfig,
     now: datetime | None = None,
+    quotas: Iterable[QuotaWindow] = (),
 ) -> list[Alert]:
     now = now or utcnow()
     alerts: list[Alert] = []
@@ -63,6 +80,25 @@ def derive_alerts(
             alerts.append(Alert(id=f"balance:{b.provider}:{b.source}", level=AlertLevel.caution,
                                 title=f"{b.provider}: low balance, {b.amount:.2f} {b.currency}",
                                 provider=b.provider, since=b.ts))
+
+    for q in quotas:
+        if q.remaining_pct is None or q.is_estimated:
+            continue
+        if q.resets_at is not None and q.resets_at <= now:
+            continue
+        if now - q.updated_at > timedelta(days=7):
+            continue
+        if q.remaining_pct < cfg.quota_critical_pct:
+            alerts.append(
+                Alert(
+                    id=f"quota:{q.id}",
+                    level=AlertLevel.warning,
+                    title=f"{q.label}: {q.remaining_pct:.0f}% remaining",
+                    detail=_format_reset_in(q.resets_at, now),
+                    provider=q.provider,
+                    since=q.updated_at,
+                )
+            )
 
     for status in connectors.values():
         if not status.healthy:
