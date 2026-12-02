@@ -285,6 +285,10 @@ class AntigravityConnector(Connector):
                     )
                 else:
                     patch["state"] = RunState.working
+                    patch["message"] = _summarize_tool(tool_call)
+                    phases = _phases_from_tool(tool_name, tool_args)
+                    if phases is not None:
+                        patch["phases"] = phases
                     art = _artifact_from_write_tool(tool_name, tool_args)
                     if art is not None:
                         patch["panel"] = PanelPatch(artifact_ops=[art])
@@ -353,13 +357,18 @@ def _artifact_from_write_tool(tool_name: str, args: Any) -> ArtifactRef | None:
 
 
 def hooks_settings(command: str = "flightdeck hook antigravity") -> dict[str, Any]:
-    """Generate the ``hooks.json`` block for Antigravity (~/.gemini/config/hooks.json)."""
+    """Generate the ``hooks.json`` block for Antigravity (~/.gemini/config/hooks.json).
+
+    Intentionally omits ``PreToolUse`` because Antigravity treats ``PreToolUse``
+    as a permission gate requiring an explicit ``decision`` field; passive
+    observability hooks use ``PostToolUse`` instead so they never block tools
+    or bypass permission prompts.
+    """
     handler = {"type": "command", "command": command, "timeout": 5}
     return {
         "flightdeck": {
             "SessionStart": [dict(handler)],
             "PreInvocation": [dict(handler)],
-            "PreToolUse": [{"matcher": "*", "hooks": [dict(handler)]}],
             "PostToolUse": [{"matcher": "*", "hooks": [dict(handler)]}],
             "Stop": [dict(handler)],
         }

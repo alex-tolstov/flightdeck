@@ -35,13 +35,13 @@ def test_antigravity_hooks_steps_artifacts_and_directive_injection(tmp_path: Pat
         assert r1.status_code == 200
         assert r1.json() == {}
 
-        # 2. PreToolUse with update_steps -> becomes Run.phases
+        # 2. PostToolUse with update_steps -> becomes Run.phases
         client.post(
             "/api/hooks/antigravity/hook",
             json={
                 "conversationId": cid,
                 "cwd": str(tmp_path),
-                "hookEventName": "PreToolUse",
+                "hookEventName": "PostToolUse",
                 "toolCall": {
                     "name": "update_steps",
                     "args": {
@@ -145,7 +145,6 @@ def test_antigravity_hooks_settings_shape() -> None:
     assert set(cfg["flightdeck"].keys()) == {
         "SessionStart",
         "PreInvocation",
-        "PreToolUse",
         "PostToolUse",
         "Stop",
     }

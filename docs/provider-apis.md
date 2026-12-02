@@ -97,6 +97,10 @@ API docs.
   `~/.gemini/config/hooks.json`. Supports `"type": "command"` only (synchronous;
   keep handlers fast and fail-open). Events: `SessionStart`, `PreToolUse`,
   `PostToolUse`, `PreInvocation`, `PostInvocation`, `Stop`.
+  **Gotcha (verified live 2026-12-02):** `PreToolUse` is a permission gate
+  requiring an explicit `"decision"` (`allow`/`deny`/`ask`); returning `{}`
+  denies the tool call. Passive observability hooks must omit `PreToolUse` and
+  use `PostToolUse` instead.
 * Input JSON (stdin, camelCase): `conversationId`, `workspacePaths`,
   `transcriptPath`, `artifactDirectoryPath`, `modelName`, `lastUserInput`,
   `hookEventName`, `cwd`, plus `toolCall` on tool hooks.

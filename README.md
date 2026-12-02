@@ -43,7 +43,22 @@ IP in `config.yaml`).
 
 To try the UI without real sources, enable the `demo` connector in `config.yaml`.
 
-### Live Claude Code status
+### One-command global agent setup (Claude Code, Antigravity, Codex, Gemini CLI)
+
+To wire hooks, the MCP server (`report_progress` + `ask_human`), and the
+reporting rule globally across **all** projects on your machine (with automatic
+`.flightdeck.bak` backups):
+
+```bash
+./scripts/install_global_setup.sh --dry-run   # preview changes first
+./scripts/install_global_setup.sh             # apply globally
+./scripts/install_global_setup.sh --uninstall # revert Flightdeck entries cleanly
+```
+
+For an already-running Claude Code session, run `claude --resume` after
+installing so it picks up the new hooks and MCP server without losing context.
+
+### Live Claude Code status (manual)
 
 Transcripts alone give tokens, models and a rough state. For exact state
 (permission prompts, end of turn, failures) and for phases taken from Claude

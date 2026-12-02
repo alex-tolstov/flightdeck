@@ -1,4 +1,4 @@
-"""Command line: ``flightdeck serve | mcp | hooks | hook | setup-agents | purge``."""
+"""Flightdeck CLI: serve, mcp, hooks, hook, setup-agents, install-global, purge."""
 
 from __future__ import annotations
 
@@ -111,6 +111,30 @@ def _setup_agents(_: argparse.Namespace) -> None:
     sys.stdout.write(agent_rule_markdown())
 
 
+def _install_global(args: argparse.Namespace) -> None:
+    from pathlib import Path
+
+    from flightdeck.installer import SUPPORTED_TARGETS, install_global
+
+    targets = list(SUPPORTED_TARGETS) if args.all else (args.targets or None)
+    actions = install_global(
+        targets=targets,
+        home=Path(args.home) if args.home else None,
+        url=args.url,
+        with_token=args.token,
+        dry_run=args.dry_run,
+        uninstall=args.uninstall,
+    )
+    mode = "DRY RUN" if args.dry_run else ("UNINSTALL" if args.uninstall else "APPLIED")
+    print(f"Flightdeck global setup ({mode}):")
+    for act in actions:
+        bak = f" (backup: {act.backup.name})" if act.backup else ""
+        print(f"  [{act.status:12s}] {act.target:11s} {act.path} — {act.detail}{bak}")
+    if not args.dry_run and not args.uninstall:
+        print("\nTip: For an already-running Claude Code session, run `claude --resume` to load "
+              "the new hooks and MCP server while keeping your conversation history.")
+
+
 def _purge(args: argparse.Namespace) -> None:
     from flightdeck.config import Settings
     from flightdeck.db import create_schema, make_engine, make_sessionmaker
@@ -166,6 +190,27 @@ def main(argv: list[str] | None = None) -> None:
 
     setup = sub.add_parser("setup-agents", help="print universal reporting rule for agent configs")
     setup.set_defaults(func=_setup_agents)
+
+    install = sub.add_parser(
+        "install-global",
+        help="safely patch global hooks, MCP config, and reporting rules (with backups)",
+    )
+    install.add_argument(
+        "--targets",
+        nargs="+",
+        choices=ALL_HARNESSES,
+        help="harnesses to patch (default: claude-code + antigravity, plus detected CLIs)",
+    )
+    install.add_argument("--all", action="store_true", help="patch all 4 harnesses")
+    install.add_argument("--url", default="http://127.0.0.1:8787", help="hub base URL")
+    install.add_argument("--token", action="store_true",
+                         help="send $FLIGHTDECK_INGEST_TOKEN on Claude Code HTTP hooks")
+    install.add_argument("--dry-run", action="store_true",
+                         help="preview changes without modifying any files")
+    install.add_argument("--uninstall", action="store_true",
+                         help="remove only Flightdeck entries from global configs")
+    install.add_argument("--home", help="override home directory (useful for testing)")
+    install.set_defaults(func=_install_global)
 
     purge = sub.add_parser("purge", help="delete stored runs/usage/balances/events for a source")
     purge.add_argument("-c", "--config", help="config file (default: $FLIGHTDECK_CONFIG)")
