@@ -79,17 +79,57 @@ def build_patch(report: ProgressReport, run: Run | None, *, source: str) -> RunP
     if report.phase:
         idx = _find(phases, report.phase)
         if idx is None:
-            phases.append(Phase(id=_slug(report.phase), name=report.phase))
-            idx = len(phases) - 1
-        for i, p in enumerate(phases):
-            if i < idx and p.state != PhaseState.done:
-                p.state = PhaseState.done
-                p.finished_at = p.finished_at or now
-                if p.started_at and p.duration_seconds is None:
-                    elapsed = (p.finished_at - p.started_at).total_seconds()
-                    p.duration_seconds = max(0.0, round(elapsed, 1))
-            elif i == idx and p.state != PhaseState.active:
-                p.state, p.started_at = PhaseState.active, p.started_at or now
+            # Unknown phase name: close any currently active/waiting phase(s) and insert
+            # right after the last finished phase so untouched future todo phases are
+            # never falsely marked done.
+            for p in phases:
+                if p.state in (PhaseState.active, PhaseState.waiting):
+                    p.state = PhaseState.done
+                    p.finished_at = now
+                    if p.started_at is not None and p.finished_at >= p.started_at:
+                        elapsed = (p.finished_at - p.started_at).total_seconds()
+                        p.duration_seconds = max(0.0, round(elapsed, 1))
+            insert_at = 0
+            for i, p in enumerate(phases):
+                if p.state in (PhaseState.done, PhaseState.failed):
+                    insert_at = i + 1
+            phases.insert(
+                insert_at,
+                Phase(
+                    id=_slug(report.phase),
+                    name=report.phase,
+                    state=PhaseState.active,
+                    started_at=now,
+                ),
+            )
+        else:
+            for i, p in enumerate(phases):
+                if i < idx and p.state != PhaseState.done:
+                    p.state = PhaseState.done
+                    p.finished_at = p.finished_at or now
+                    if (
+                        p.started_at is not None
+                        and p.duration_seconds is None
+                        and p.finished_at >= p.started_at
+                    ):
+                        elapsed = (p.finished_at - p.started_at).total_seconds()
+                        p.duration_seconds = max(0.0, round(elapsed, 1))
+                elif i == idx:
+                    if p.state != PhaseState.active:
+                        was_terminal = p.state in (PhaseState.done, PhaseState.failed)
+                        p.state = PhaseState.active
+                        p.started_at = (
+                            now if (was_terminal or p.started_at is None) else p.started_at
+                        )
+                    p.finished_at = None
+                    p.duration_seconds = None
+                elif i > idx and p.state != PhaseState.todo:
+                    # Moving to an earlier phase resets later phases back to queued so an
+                    # active phase is never sandwiched between done phases.
+                    p.state = PhaseState.todo
+                    p.started_at = None
+                    p.finished_at = None
+                    p.duration_seconds = None
 
     for key, state in ((report.complete_phase, PhaseState.done),
                        (report.failed_phase, PhaseState.failed)):

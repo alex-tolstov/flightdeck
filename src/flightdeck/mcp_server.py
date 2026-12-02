@@ -25,16 +25,21 @@ from flightdeck.artifacts import format_directives_for_agent
 from flightdeck.models import Directive
 
 INSTRUCTIONS = (
-    "Flightdeck shows the user a live dashboard of agent sessions. Always pass a "
-    "concise 3-6 word `title` summarizing the current goal of the session (and "
-    "update it when the session pivots to a new milestone). Keep progress split "
-    "into two DISTINCT levels: `phases` = top-level Mission Phases for the overall "
-    "task (send once at start, then call `phase` when entering each phase and "
-    "`complete_phase` when done so Flightdeck tracks exact phase durations); "
-    "`checklist` = Current Phase Steps inside the active phase (NEVER repeat "
-    "`phases` inside `checklist`). Only pass `eta_minutes` when you have a real "
-    "estimate. Use `ask_human` for simple confirm/choice/short-text questions. "
-    "Never fail a task if the dashboard is offline."
+    "Flightdeck shows the user a live dashboard of agent sessions. "
+    "ORCHESTRATOR ONLY: if you are a spawned subagent / worker agent (e.g. via "
+    "Agent, Task, or invoke_subagent), DO NOT call `report_progress` or "
+    "`ask_human` — hooks track subagents automatically, and calling "
+    "`report_progress` from a subagent overwrites the parent session's mission "
+    "phases. Top-level sessions: always pass a concise 3-6 word `title` "
+    "summarizing the current goal (and update it when pivoting to a new "
+    "milestone). Keep progress split into two DISTINCT levels: `phases` = "
+    "top-level Mission Phases for the overall task (send once at start, then "
+    "call `phase` when entering each phase and `complete_phase` when done so "
+    "Flightdeck tracks exact phase durations); `checklist` = Current Phase Steps "
+    "inside the active phase (NEVER repeat `phases` inside `checklist`). Only "
+    "pass `eta_minutes` when you have a real estimate. Use `ask_human` for "
+    "simple confirm/choice/short-text questions. Never fail a task if the "
+    "dashboard is offline."
 )
 
 
@@ -90,6 +95,11 @@ def build_server() -> Any:
         artifacts: list[dict[str, Any]] | None = None,
     ) -> str:
         """Report task progress and structured Per-Agent Panel blocks to Flightdeck.
+
+        ORCHESTRATOR ONLY: Only the top-level main session should call this tool.
+        Spawned subagents/workers must NOT call ``report_progress`` (hooks track
+        subagents automatically; calling this from a subagent clobbers the parent
+        session's mission phases and run state).
 
         Args:
             phases: Full ordered plan as short phase names.

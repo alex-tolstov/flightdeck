@@ -1,6 +1,11 @@
 # Flightdeck Live Progress Reporting
 
 When the `flightdeck` MCP server (`report_progress`, `ask_human`) is available:
+- **Orchestrator only (subagents must NOT report):** Only the top-level main
+  session should call `report_progress` or `ask_human`. Spawned subagents /
+  workers are already tracked automatically via hooks — calling
+  `report_progress` from a subagent corrupts the parent session's mission
+  phases and run state.
 - **Summarize the session name:** Always include a concise 3–6 word `title`
   describing the current goal (e.g. `"GPU develop pipeline Phase 2"`) and
   update `title` whenever the session moves to a new major goal.

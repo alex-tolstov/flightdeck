@@ -413,6 +413,10 @@ def agent_rule_markdown() -> str:
     return (
         "# Flightdeck Live Progress Reporting\n\n"
         "You have access to the `flightdeck` MCP server (`report_progress` and `ask_human`).\n"
+        "- **Orchestrator only (subagents must NOT report):** Only the top-level main session "
+        "should call `report_progress` or `ask_human`. Spawned subagents/workers are already "
+        "tracked automatically via hooks — calling `report_progress` from a subagent corrupts "
+        "the parent session's mission phases and state.\n"
         "- **Summarize the session name:** Always include a concise 3–6 word `title` describing "
         "the current goal (e.g. `\"GPU develop pipeline Phase 2\"`) and update `title` whenever "
         "the session moves to a new major goal.\n"

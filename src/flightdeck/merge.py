@@ -210,22 +210,41 @@ def _merge_phase_list(existing: list[Phase], incoming: list[Phase], now: datetim
     for raw in incoming:
         p = raw.model_copy()
         prev = by_id.get(p.id) or by_name.get(p.name)
-        if prev is not None:
-            if p.started_at is None and prev.started_at is not None:
-                p.started_at = prev.started_at
-            if p.finished_at is None and prev.finished_at is not None and p.state in (
-                PhaseState.done,
-                PhaseState.failed,
+        if p.state == PhaseState.todo:
+            p.started_at = None
+            p.finished_at = None
+            p.duration_seconds = None
+        elif p.state in (PhaseState.active, PhaseState.waiting):
+            if (
+                p.started_at is None
+                and prev is not None
+                and prev.state in (PhaseState.active, PhaseState.waiting)
+                and prev.started_at is not None
             ):
-                p.finished_at = prev.finished_at
-            if p.duration_seconds is None and prev.duration_seconds is not None:
-                p.duration_seconds = prev.duration_seconds
-        if p.state in (PhaseState.active, PhaseState.waiting) and p.started_at is None:
-            p.started_at = now
-        if p.state in (PhaseState.done, PhaseState.failed):
+                p.started_at = prev.started_at
+            if p.started_at is None:
+                p.started_at = now
+            p.finished_at = None
+            p.duration_seconds = None
+        elif p.state in (PhaseState.done, PhaseState.failed):
+            if prev is not None:
+                if p.started_at is None and prev.started_at is not None:
+                    p.started_at = prev.started_at
+                if p.finished_at is None and prev.finished_at is not None:
+                    p.finished_at = prev.finished_at
+                if (
+                    p.duration_seconds is None
+                    and prev.duration_seconds is not None
+                    and prev.state == p.state
+                ):
+                    p.duration_seconds = prev.duration_seconds
             if p.finished_at is None:
                 p.finished_at = now
-            if p.duration_seconds is None:
+            if (
+                p.duration_seconds is None
+                and p.started_at is not None
+                and p.finished_at >= p.started_at
+            ):
                 p.duration_seconds = _compute_duration(p.started_at, p.finished_at)
         merged.append(p)
     return merged
@@ -296,10 +315,17 @@ def _apply_phase_ops(run: Run, patch: RunPatch, now: datetime) -> None:
         if op.name:
             phase.name = op.name
         if op.state is not None and op.state != phase.state:
-            if op.state in (PhaseState.active, PhaseState.waiting) and phase.started_at is None:
-                phase.started_at = now
-            if op.state in (PhaseState.done, PhaseState.failed):
+            if op.state == PhaseState.todo:
+                phase.started_at = None
+                phase.finished_at = None
+                phase.duration_seconds = None
+            elif op.state in (PhaseState.active, PhaseState.waiting):
+                if phase.state in (PhaseState.done, PhaseState.failed) or phase.started_at is None:
+                    phase.started_at = now
+                phase.finished_at = None
+                phase.duration_seconds = None
+            elif op.state in (PhaseState.done, PhaseState.failed):
                 phase.finished_at = now
-                if phase.started_at is not None:
+                if phase.started_at is not None and phase.finished_at >= phase.started_at:
                     phase.duration_seconds = _compute_duration(phase.started_at, phase.finished_at)
             phase.state = op.state

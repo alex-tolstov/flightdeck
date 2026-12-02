@@ -96,6 +96,8 @@ class RunView(Run):
             eta += max(avg - (now - current.started_at), timedelta())
         else:
             eta += avg
+        if eta <= now:
+            return None
         return eta
 
     @classmethod

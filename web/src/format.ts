@@ -219,7 +219,7 @@ export function normalizeRun(raw: Partial<RunView> & { id: string }): RunView {
       } else {
         etaMs += avgMs;
       }
-      etaEstimated = new Date(etaMs).toISOString();
+      etaEstimated = etaMs > nowMs ? new Date(etaMs).toISOString() : null;
     }
   }
 
@@ -370,17 +370,17 @@ export function checklistMirrorsPhases(
 }
 
 export function phaseDurationMs(phase: Phase, nowMs: number, frozenAtMs?: number): number {
+  if (phase.state === "active" || phase.state === "waiting") {
+    if (!phase.started_at) return 0;
+    const start = Date.parse(phase.started_at);
+    return Math.max(0, (frozenAtMs ?? nowMs) - start);
+  }
+  if (phase.state === "todo") return 0;
   if (typeof phase.duration_seconds === "number" && Number.isFinite(phase.duration_seconds)) {
     return Math.max(0, phase.duration_seconds * 1000);
   }
-  if (!phase.started_at) return 0;
-  const start = Date.parse(phase.started_at);
-  const end = phase.finished_at
-    ? Date.parse(phase.finished_at)
-    : phase.state === "active" || phase.state === "waiting"
-      ? (frozenAtMs ?? nowMs)
-      : start;
-  return Math.max(0, end - start);
+  if (!phase.started_at || !phase.finished_at) return 0;
+  return Math.max(0, Date.parse(phase.finished_at) - Date.parse(phase.started_at));
 }
 
 export function formatPhaseDuration(
