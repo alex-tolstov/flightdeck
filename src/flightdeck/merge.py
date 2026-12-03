@@ -281,6 +281,10 @@ def _apply_panel_patch(run: Run, panel_patch: PanelPatch, now: datetime) -> None
             if item.id in by_sid:
                 prev = panel.subagents[by_sid[item.id]]
                 copy.started_at = prev.started_at
+                if (
+                    not copy.agent_type or copy.agent_type.lower() == "subagent"
+                ) and prev.agent_type:
+                    copy.agent_type = prev.agent_type
                 if not copy.description and prev.description:
                     copy.description = prev.description
                 if copy.state in ("done", "failed"):

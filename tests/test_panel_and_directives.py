@@ -562,3 +562,64 @@ def test_fuzzy_duplicate_checklist_phase_transition_clears_stale_and_prompt_titl
     assert r4.title == "Initial session goal"
     # Review state suppresses eta_estimated
     assert RunView.of(r4).eta_estimated is None
+
+
+def test_subagent_stop_preserves_type_and_enriches_event_with_project(tmp_path: Path) -> None:
+    with _make_client(tmp_path) as client:
+        cwd = str(tmp_path / "katya_searching_work")
+        client.post(
+            "/api/hooks/claude-code/hook",
+            json={
+                "session_id": "sub-enrich-1",
+                "cwd": cwd,
+                "hook_event_name": "SessionStart",
+                "session_title": "Premium User Onboarding",
+            },
+        )
+        client.post(
+            "/api/hooks/claude-code/hook",
+            json={
+                "session_id": "sub-enrich-1",
+                "cwd": cwd,
+                "hook_event_name": "SubagentStart",
+                "agent_id": "a-123",
+                "agent_type": "Explore",
+                "description": "Inspect billing webhooks",
+            },
+        )
+        # SubagentStop arrives WITHOUT agent_type or cwd (as Claude Code sometimes sends)
+        client.post(
+            "/api/hooks/claude-code/hook",
+            json={
+                "session_id": "sub-enrich-1",
+                "hook_event_name": "SubagentStop",
+                "agent_id": "a-123",
+            },
+        )
+        # Untyped SubagentStop with unknown agent_id still gets project context and clean phrasing
+        client.post(
+            "/api/hooks/claude-code/hook",
+            json={
+                "session_id": "sub-enrich-1",
+                "hook_event_name": "SubagentStop",
+                "agent_id": "a-orphan",
+            },
+        )
+
+        run = client.get("/api/runs/claude_code:sub-enrich-1").json()
+        sub_by_id = {s["id"]: s for s in run["panel"]["subagents"]}
+        assert sub_by_id["a-123"]["agent_type"] == "Explore"
+        assert sub_by_id["a-123"]["description"] == "Inspect billing webhooks"
+        assert sub_by_id["a-123"]["state"] == "done"
+
+        events = client.get("/api/events?limit=10").json()
+        stop_events = [e for e in events if e["kind"] == "claude_code.SubagentStop"]
+        assert len(stop_events) == 2
+        texts = {e["text"] for e in stop_events}
+        assert (
+            "katya_searching_work · Explore subagent finished: Inspect billing webhooks" in texts
+        )
+        assert "katya_searching_work · Subagent finished" in texts
+        for ev in stop_events:
+            assert ev["data"]["project"] == "katya_searching_work"
+            assert ev["data"]["run_title"] == "Premium User Onboarding"

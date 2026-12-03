@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from flightdeck.alerts import ConnectorStatus, derive_alerts
 from flightdeck.bus import Bus
 from flightdeck.config import Settings
+from flightdeck.connectors.claude_code import format_subagent_event
 from flightdeck.merge import apply_patch
 from flightdeck.models import (
     ACTIVE_STATES,
@@ -128,6 +129,7 @@ class Hub:
         result = IngestResult()
         async with self._lock:
             events = list(batch.events)
+            known_runs: dict[str, Run] = {}
             if batch.runs:
                 stored = await self.store.get_runs(p.id for p in batch.runs)
                 merged: dict[str, Run] = {}
@@ -142,9 +144,22 @@ class Hub:
                 await self.store.save_runs(merged.values())
                 for run in merged.values():
                     self.bus.publish("run.updated", RunView.of(run).model_dump(mode="json"))
+                known_runs.update(stored)
+                known_runs.update(merged)
                 result.runs = len(merged)
 
             if events:
+                missing_ids = {
+                    ev.run_id for ev in events if ev.run_id and ev.run_id not in known_runs
+                }
+                if missing_ids:
+                    known_runs.update(await self.store.get_runs(missing_ids))
+                events = [
+                    self._enrich_event(ev, known_runs.get(ev.run_id))
+                    if ev.run_id
+                    else ev
+                    for ev in events
+                ]
                 await self.store.add_events(events)
                 for event in events:
                     self.bus.publish("event.created", event.model_dump(mode="json"))
@@ -187,8 +202,67 @@ class Hub:
         kind = f"run.{run.state}"
         if is_new and run.state == RunState.working:
             verb, kind = "started", "run.started"
-        return Event(source=run.source, kind=kind, level=level, text=f"{name} {verb}",
-                     run_id=run.id, data={"message": run.message} if run.message else {})
+        data: dict[str, Any] = {"run_name": name}
+        if run.project:
+            data["project"] = run.project
+        if run.title:
+            data["run_title"] = run.title
+        if run.message:
+            data["message"] = run.message
+        return Event(
+            source=run.source,
+            kind=kind,
+            level=level,
+            text=f"{name} {verb}",
+            run_id=run.id,
+            data=data,
+        )
+
+    @staticmethod
+    def _enrich_event(event: Event, run: Run | None) -> Event:
+        """Attach run/project context and resolve subagent details when known."""
+        if run is None:
+            return event
+        data = dict(event.data)
+        run_name = run.title or run.project or run.id
+        if run.project:
+            data.setdefault("project", run.project)
+        if run.title:
+            data.setdefault("run_title", run.title)
+        data.setdefault("run_name", run_name)
+
+        text = event.text
+        label = run.project or run.title
+        rewritten = False
+        if event.kind == "claude_code.SubagentStop" and run.panel:
+            aid = data.get("agent_id")
+            sub = next((s for s in run.panel.subagents if s.id == aid), None) if aid else None
+            if sub is not None:
+                atype = sub.agent_type if sub.agent_type.lower() != "subagent" else None
+                if atype and not data.get("agent_type"):
+                    data["agent_type"] = atype
+                if sub.description and not data.get("description"):
+                    data["description"] = sub.description
+                text = format_subagent_event(
+                    "finished",
+                    data.get("agent_type") or atype,
+                    data.get("description") or sub.description,
+                    project=label,
+                )
+                rewritten = True
+        if not rewritten and not event.kind.startswith("run.") and label:
+            lower_text = text.lower()
+            has_ctx = (
+                lower_text.startswith(label.lower())
+                or (run.project and run.project.lower() in lower_text)
+                or (run.title and run.title.lower() in lower_text)
+            )
+            if not has_ctx:
+                text = f"{label} · {text}"
+
+        if text == event.text and data == event.data:
+            return event
+        return event.model_copy(update={"text": text, "data": data})
 
     # -- connector health ---------------------------------------------------
 

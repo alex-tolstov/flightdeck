@@ -302,7 +302,12 @@ export function App() {
               />
             ) : null}
             {mobileTab === "feed" ? (
-              <EventFeed events={events} streamStatus={streamStatus} />
+              <EventFeed
+                events={events}
+                runs={runs}
+                streamStatus={streamStatus}
+                onSelectRun={handleInspectRun}
+              />
             ) : null}
           </>
         ) : (
@@ -322,7 +327,12 @@ export function App() {
                 period={period}
                 onPeriodChange={setPeriod}
               />
-              <EventFeed events={events} streamStatus={streamStatus} />
+              <EventFeed
+                events={events}
+                runs={runs}
+                streamStatus={streamStatus}
+                onSelectRun={handleInspectRun}
+              />
             </div>
           </>
         )}

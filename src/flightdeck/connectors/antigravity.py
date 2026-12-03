@@ -302,14 +302,17 @@ class AntigravityConnector(Connector):
                 if isinstance(err, str) and err:
                     patch["state"] = RunState.working
                     patch["message"] = f"{tool_name} error: {_first_line(err, 100)}"
+                    project = patch.get("project")
+                    err_text = f"{tool_name} failed: {_first_line(err, 90)}"
                     events.append(
                         Event(
                             source=self.name,
                             kind="antigravity.tool_error",
                             level=EventLevel.warning,
-                            text=f"{tool_name} failed: {_first_line(err, 90)}",
+                            text=f"{project} · {err_text}" if project else err_text,
                             run_id=run_id,
                             ts=now,
+                            data={"project": project} if project else {},
                         )
                     )
                 else:

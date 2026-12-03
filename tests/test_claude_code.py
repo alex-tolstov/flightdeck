@@ -3,7 +3,11 @@ import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from flightdeck.connectors.claude_code import ClaudeCodeConnector, hooks_settings
+from flightdeck.connectors.claude_code import (
+    ClaudeCodeConnector,
+    format_subagent_event,
+    hooks_settings,
+)
 from flightdeck.models import PhaseState, RunState
 
 from .conftest import FIXTURES
@@ -258,6 +262,8 @@ def test_subagent_hooks_and_noisy_tool_filtering(tmp_path: Path):
     )
     assert b1.runs[0].panel and b1.runs[0].panel.subagent_ops
     assert b1.runs[0].panel.subagent_ops[0].state == "running"
+    assert b1.events[0].text == "app · Explore subagent started: Inspect GPU pipeline"
+    assert b1.events[0].data["project"] == "app"
 
     b2 = c.handle_hook(
         {
@@ -269,3 +275,34 @@ def test_subagent_hooks_and_noisy_tool_filtering(tmp_path: Path):
     )
     assert b2.runs[0].panel and b2.runs[0].panel.subagent_ops
     assert b2.runs[0].panel.subagent_ops[0].state == "done"
+    assert b2.events[0].text == "app · Explore subagent finished"
+    assert b2.events[0].data["project"] == "app"
+
+    # Missing or generic agent_type must never produce "Subagent subagent finished"
+    b3 = c.handle_hook(
+        {
+            **base,
+            "hook_event_name": "SubagentStop",
+            "agent_id": "sub-untyped",
+        }
+    )
+    assert b3.events[0].text == "app · Subagent finished"
+    assert "subagent subagent" not in b3.events[0].text.lower()
+
+
+def test_format_subagent_event_phrasing():
+    assert format_subagent_event("finished", None) == "Subagent finished"
+    assert format_subagent_event("finished", "subagent") == "Subagent finished"
+    assert format_subagent_event("finished", "Subagent", project="app") == "app · Subagent finished"
+    assert (
+        format_subagent_event("finished", "general-purpose", project="katya")
+        == "katya · general-purpose subagent finished"
+    )
+    assert (
+        format_subagent_event("started", "Explore", "Audit auth flow", project="api")
+        == "api · Explore subagent started: Audit auth flow"
+    )
+    assert (
+        format_subagent_event("finished", "review-subagent", project="api")
+        == "api · review-subagent finished"
+    )

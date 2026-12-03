@@ -706,7 +706,8 @@ button:focus-visible {
 
 .feed-row {
   display: flex;
-  gap: 10px;
+  align-items: baseline;
+  gap: 8px;
   font: 400 12px/1.5 var(--font-mono);
 }
 
@@ -715,7 +716,33 @@ button:focus-visible {
   flex: none;
 }
 
+.feed-project {
+  flex: none;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font: 500 11px/1.45 var(--font-mono);
+}
+
+.feed-project-btn {
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.feed-project-btn:hover {
+  border-color: var(--working);
+  color: var(--text);
+  background: rgba(76, 201, 240, 0.1);
+}
+
 .feed-text {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 

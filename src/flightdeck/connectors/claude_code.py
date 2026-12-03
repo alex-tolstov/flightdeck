@@ -81,6 +81,25 @@ def _first_line(text: str, limit: int = 140) -> str:
     return line if len(line) <= limit else line[: limit - 1] + "…"
 
 
+def format_subagent_event(
+    action: str,
+    agent_type: str | None = None,
+    description: str | None = None,
+    project: str | None = None,
+) -> str:
+    """Build grammatical event text for a subagent lifecycle transition."""
+    raw = (agent_type or "").strip()
+    if not raw or raw.lower() == "subagent":
+        subject = "Subagent"
+    elif raw.lower().endswith("subagent"):
+        subject = raw
+    else:
+        subject = f"{raw} subagent"
+    desc = _first_line(description, 60) if description else ""
+    body = f"{subject} {action}: {desc}" if desc else f"{subject} {action}"
+    return f"{project} · {body}" if project else body
+
+
 def _summarize_tool(name: str, tool_input: Any) -> str:
     if not isinstance(tool_input, dict):
         return name
@@ -656,14 +675,32 @@ class ClaudeCodeConnector(Connector):
             "id": run_id, "source": self.name, "harness": HARNESS, "location": Location.local,
             "host": self.host, "updated_at": now,
         }
+        project = Path(cwd).name if isinstance(cwd, str) and cwd else None
         if cwd:
             patch["cwd"] = cwd
-            patch["project"] = Path(cwd).name
+            patch["project"] = project
         events: list[Event] = []
 
-        def note(text: str, level: EventLevel = EventLevel.info, kind: str | None = None) -> None:
-            events.append(Event(source=self.name, kind=kind or f"claude_code.{event}",
-                                level=level, text=text, run_id=run_id, ts=now))
+        def note(
+            text: str,
+            level: EventLevel = EventLevel.info,
+            kind: str | None = None,
+            data: dict[str, Any] | None = None,
+        ) -> None:
+            ev_data = dict(data) if data else {}
+            if project and "project" not in ev_data:
+                ev_data["project"] = project
+            events.append(
+                Event(
+                    source=self.name,
+                    kind=kind or f"claude_code.{event}",
+                    level=level,
+                    text=text,
+                    run_id=run_id,
+                    ts=now,
+                    data=ev_data,
+                )
+            )
 
         tool = payload.get("tool_name") or ""
         tool_input = payload.get("tool_input")
@@ -692,25 +729,33 @@ class ClaudeCodeConnector(Connector):
                 patch["state"] = RunState.working
             case "SubagentStart":
                 patch["state"] = RunState.working
-                atype = str(payload.get("agent_type") or "subagent")
+                raw_type = str(payload.get("agent_type") or "").strip()
+                atype = raw_type or "subagent"
                 aid = str(payload.get("agent_id") or f"{atype}-{int(now.timestamp())}")
-                desc = payload.get("description") or payload.get("prompt")
+                desc_raw = payload.get("description") or payload.get("prompt")
+                desc = (
+                    _first_line(str(desc_raw), 90)
+                    if isinstance(desc_raw, str) and desc_raw
+                    else None
+                )
                 patch["panel"] = PanelPatch(
                     subagent_ops=[
                         SubagentRun(
                             id=aid,
                             agent_type=atype,
-                            description=_first_line(str(desc), 90)
-                            if isinstance(desc, str) and desc
-                            else None,
+                            description=desc,
                             state="running",
                             started_at=now,
                         )
                     ]
                 )
-                note(f"Subagent {atype} started")
+                note(
+                    format_subagent_event("started", raw_type, desc, project=project),
+                    data={"agent_id": aid, "agent_type": raw_type or None, "description": desc},
+                )
             case "SubagentStop":
-                atype = str(payload.get("agent_type") or "subagent")
+                raw_type = str(payload.get("agent_type") or "").strip()
+                atype = raw_type or "subagent"
                 aid = str(payload.get("agent_id") or atype)
                 patch["panel"] = PanelPatch(
                     subagent_ops=[
@@ -722,7 +767,11 @@ class ClaudeCodeConnector(Connector):
                         )
                     ]
                 )
-                note(f"Subagent {atype} finished", EventLevel.success)
+                note(
+                    format_subagent_event("finished", raw_type, project=project),
+                    EventLevel.success,
+                    data={"agent_id": aid, "agent_type": raw_type or None},
+                )
             case "PermissionRequest":
                 patch["state"] = RunState.waiting
                 patch["message"] = f"Allow {_summarize_tool(tool, tool_input)}?"
@@ -736,7 +785,7 @@ class ClaudeCodeConnector(Connector):
                     patch["state"] = RunState.review
                     patch["message"] = text
                 else:
-                    note(text)
+                    note(f"{project} · {text}" if project else text)
             case "Elicitation":
                 patch["state"] = RunState.waiting
                 patch["message"] = payload.get("message") or "Waiting for your answer"
