@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { formatShortDate, formatTimeHM, formatTimeHMS, formatUtcHM } from "../format";
 import type { QuotaConfig, QuotaWindow, StreamStatus, SystemMetrics } from "../types";
 import { QuotaStrip } from "./QuotaStrip";
@@ -11,6 +12,7 @@ interface HeaderProps {
   quotas: QuotaWindow[];
   quotaConfig: QuotaConfig;
   system: SystemMetrics | null;
+  layoutControl?: ReactNode;
   onOpenPalette: () => void;
 }
 
@@ -23,6 +25,7 @@ export function Header({
   quotas,
   quotaConfig,
   system,
+  layoutControl,
   onOpenPalette,
 }: HeaderProps) {
   const nowMs = now.getTime();
@@ -69,6 +72,7 @@ export function Header({
             {formatTimeHM(now)}
             <span className="clock-date">{formatShortDate(now)}</span>
           </div>
+          {layoutControl}
           <button type="button" className="btn cmd-btn" onClick={onOpenPalette}>
             <svg
               width="14"

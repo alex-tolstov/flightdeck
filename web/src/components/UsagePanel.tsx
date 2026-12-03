@@ -15,6 +15,7 @@ interface UsagePanelProps {
   balances: Balance[];
   period: Period;
   onPeriodChange: (p: Period) => void;
+  embedded?: boolean;
 }
 
 const PERIOD_LABELS: Array<{ id: Period; label: string }> = [
@@ -49,6 +50,7 @@ export function UsagePanel({
   balances,
   period,
   onPeriodChange,
+  embedded = false,
 }: UsagePanelProps) {
   const [selectedSource, setSelectedSource] = useState<Record<string, string>>({});
   const [showConnectTip, setShowConnectTip] = useState(false);
@@ -101,9 +103,9 @@ export function UsagePanel({
     period === "today" ? "Tokens today" : period === "7d" ? "Tokens (7d)" : "Tokens (30d)";
 
   return (
-    <section className="panel usage-panel">
+    <section className={embedded ? "usage-panel usage-panel-embedded" : "panel usage-panel"}>
       <div className="panel-head">
-        <h2 className="label">Usage · providers</h2>
+        {embedded ? <span /> : <h2 className="label">Usage · providers</h2>}
         <div className="period-tabs" role="tablist" aria-label="Usage period">
           {PERIOD_LABELS.map((item) => (
             <button

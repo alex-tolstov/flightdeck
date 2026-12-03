@@ -7,6 +7,7 @@ interface EventFeedProps {
   runs: RunView[];
   streamStatus: StreamStatus;
   onSelectRun?: (runId: string) => void;
+  embedded?: boolean;
 }
 
 const LEVEL_COLOR: Record<EventLevel, string> = {
@@ -42,7 +43,13 @@ function formatEventText(rawText: string, badge: string | null): string {
   return normalizeLegacyText(text);
 }
 
-export function EventFeed({ events, runs, streamStatus, onSelectRun }: EventFeedProps) {
+export function EventFeed({
+  events,
+  runs,
+  streamStatus,
+  onSelectRun,
+  embedded = false,
+}: EventFeedProps) {
   const runsById = useMemo(() => new Map(runs.map((r) => [r.id, r])), [runs]);
 
   const statusLabel =
@@ -61,13 +68,15 @@ export function EventFeed({ events, runs, streamStatus, onSelectRun }: EventFeed
         : "var(--waiting)";
 
   return (
-    <section className="panel feed-panel">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-        <h2 className="label">Event feed</h2>
-        <span className="mono" style={{ fontSize: 12, color: statusColor }}>
-          {statusLabel}
-        </span>
-      </div>
+    <section className={embedded ? "feed-panel feed-panel-embedded" : "panel feed-panel"}>
+      {embedded ? null : (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+          <h2 className="label">Event feed</h2>
+          <span className="mono" style={{ fontSize: 12, color: statusColor }}>
+            {statusLabel}
+          </span>
+        </div>
+      )}
 
       {events.length === 0 ? (
         <div className="empty-state">No events yet. Waiting for agent activity…</div>

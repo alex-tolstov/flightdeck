@@ -23,6 +23,8 @@ interface AgentPanelDrawerProps {
   run: RunView;
   nowMs: number;
   directives: DirectiveItem[];
+  docked?: boolean;
+  onToggleDock?: () => void;
   onClose: () => void;
   onRequestStatus: (runId: string) => Promise<boolean>;
   onReply: (runId: string, text: string, dialogId?: string | null) => Promise<boolean>;
@@ -127,6 +129,8 @@ export function AgentPanelDrawer({
   run,
   nowMs,
   directives,
+  docked = false,
+  onToggleDock,
   onClose,
   onRequestStatus,
   onReply,
@@ -145,12 +149,12 @@ export function AgentPanelDrawer({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (editingTitle) setEditingTitle(false);
-        else onClose();
+        else if (!docked) onClose();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, editingTitle]);
+  }, [onClose, editingTitle, docked]);
 
   useEffect(() => {
     setReplyText("");
@@ -243,12 +247,11 @@ export function AgentPanelDrawer({
     if (ok) setEditingTitle(false);
   };
 
-  return (
-    <div className="drawer-backdrop" onClick={onClose} role="presentation">
+  const content = (
       <aside
-        className="drawer"
-        role="dialog"
-        aria-modal="true"
+        className={`drawer ${docked ? "drawer-docked" : ""}`}
+        role={docked ? "complementary" : "dialog"}
+        aria-modal={docked ? undefined : true}
         aria-label={`Agent panel for ${runDisplayName(run)}`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -305,6 +308,20 @@ export function AgentPanelDrawer({
             </div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {onToggleDock ? (
+              <button
+                type="button"
+                className={`btn desktop-only ${docked ? "btn-docked" : ""}`}
+                onClick={onToggleDock}
+                title={
+                  docked
+                    ? "Undock inspector back to slide-over drawer"
+                    : "Pin inspector as a persistent side pane"
+                }
+              >
+                {docked ? "◫ Float" : "◫ Dock"}
+              </button>
+            ) : null}
             <button
               type="button"
               className="btn"
@@ -813,6 +830,13 @@ export function AgentPanelDrawer({
           ) : null}
         </div>
       </aside>
+  );
+
+  if (docked) return content;
+
+  return (
+    <div className="drawer-backdrop" onClick={onClose} role="presentation">
+      {content}
     </div>
   );
 }
